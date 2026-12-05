@@ -1,0 +1,80 @@
+#include "DisplayWorker.hpp"
+
+#include "ClockService.hpp"
+#include "DashboardView.hpp"
+#include "Log.hpp"
+#include "Panel.hpp"
+
+#include <esp_task_wdt.h>
+
+#include <algorithm>
+#include <cstring>
+
+namespace {
+constexpr uint32_t RetryMs = 10000;
+constexpr uint32_t PageChangeSpacingMs = 1500;
+uint8_t previous[Panel::FrameBytes];
+
+void runDisplay(void* argument) {
+    ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
+    auto queue = static_cast<QueueHandle_t>(argument);
+    GFXcanvas1 canvas(Panel::Width, Panel::Height);
+    canvas.setRotation(cfg::DisplayRotation);
+    if (!canvas.getBuffer()) {
+        logMessage("[EPD] Kein Bildspeicher\n");
+        ESP.restart();
+    }
+
+    Panel panel;
+    DashboardView view;
+    bool available = false;
+    bool initialized = false;
+    bool shown = false;
+    Page previousPage = Page::Overview;
+    uint64_t checkedAt = 0;
+    uint64_t refreshedAt = 0;
+    uint64_t lastFull = 0;
+    uint64_t retryAt = 0;
+
+    for (;;) {
+        esp_task_wdt_reset();
+        if (xQueueReceive(queue, &view, pdMS_TO_TICKS(100)) == pdTRUE) available = true;
+        const auto now = monotonicMs();
+        if (!available || now < retryAt) continue;
+
+        const bool pageChanged = shown && view.page != previousPage;
+        const bool periodicFull = shown && elapsedMs(now, lastFull) >= cfg::FullRefreshMs;
+        const auto interval = cfg::PartialRefresh ? cfg::DisplayPollMs
+                                                 : std::max(cfg::DisplayPollMs, cfg::FullOnlyMinMs);
+        const bool pageReady = pageChanged && elapsedMs(now, refreshedAt) >= PageChangeSpacingMs;
+        if (shown && !pageReady && !periodicFull && elapsedMs(now, checkedAt) < interval) continue;
+
+        checkedAt = now;
+        renderDashboard(canvas, view);
+        const bool full = !shown || !cfg::PartialRefresh || periodicFull ||
+                          (pageChanged && cfg::FullRefreshOnPageChange);
+        const auto* frame = canvas.getBuffer();
+        if (shown && !periodicFull && memcmp(frame, previous, sizeof(previous)) == 0) continue;
+
+        if (!initialized) initialized = panel.begin();
+        if (!initialized || !(full ? panel.full(frame) : panel.partial(frame, previous))) {
+            logMessage("[EPD] BUSY-Timeout, erneute Initialisierung in %u ms\n", RetryMs);
+            initialized = shown = false;
+            retryAt = monotonicMs() + RetryMs;
+            continue;
+        }
+
+        memcpy(previous, frame, sizeof(previous));
+        shown = true;
+        previousPage = view.page;
+        refreshedAt = now;
+        if (full) lastFull = now;
+        logMessage("[EPD] %s, %llu ms\n", full ? "Vollrefresh" : "Teilrefresh",
+                   static_cast<unsigned long long>(monotonicMs() - now));
+    }
+}
+}
+
+bool startDisplayWorker(QueueHandle_t views) {
+    return xTaskCreatePinnedToCore(runDisplay, "e-paper", 8192, views, 1, nullptr, 1) == pdPASS;
+}

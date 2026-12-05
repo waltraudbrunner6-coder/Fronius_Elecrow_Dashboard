@@ -1,0 +1,5 @@
+.pio/
+.venv/
+.vscode/
+include/LocalSettings.hpp
+__pycache__/

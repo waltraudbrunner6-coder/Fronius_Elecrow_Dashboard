@@ -1,0 +1,291 @@
+#include "DayEnergy.hpp"
+
+#include "Settings.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+namespace {
+constexpr size_t index(Daily value) { return static_cast<size_t>(value); }
+constexpr size_t index(Counter value) { return static_cast<size_t>(value); }
+constexpr Daily rateMetrics[] = {Daily::Pv, Daily::House, Daily::DirectPv,
+                                 Daily::MatchedHouse, Daily::LocalSupply,
+                                 Daily::ImportEstimate, Daily::ExportEstimate};
+constexpr double MsPerHour = 3600000.0;
+constexpr double MaxLifetimeWh = 1e12;
+constexpr double MaxDailyWh = 2e6;
+
+bool continuous(SampleTime from, SampleTime to) {
+    if (!from.utcMs || to.utcMs <= from.utcMs || to.monotonicMs <= from.monotonicMs) return false;
+    const auto monotonic = static_cast<int64_t>(to.monotonicMs - from.monotonicMs);
+    const auto wall = to.utcMs - from.utcMs;
+    return monotonic <= cfg::IntegrationGapMs && std::llabs(wall - monotonic) <= 2000;
+}
+
+void add(DayValue& value, double wh, int64_t at, uint8_t flags = 0) {
+    value.value += wh;
+    value.updatedMs = at;
+    value.quality |= Known | flags;
+}
+
+bool plausibleDelta(CounterPoint from, CounterPoint to, double maxW, uint32_t reportLagMs) {
+    if (to.utcMs <= from.utcMs || to.wh < from.wh) return false;
+    const auto duration = std::max<int64_t>(to.utcMs - from.utcMs, reportLagMs);
+    return to.wh - from.wh <= 5.0 + maxW * duration / MsPerHour;
+}
+
+bool validDayValue(const DayValue& value, const DayRecord& record, double maxValue) {
+    if (value.quality & ~(Known | Estimated | Partial)) return false;
+    if (!std::isfinite(value.value) || value.value < 0 || value.value > maxValue) return false;
+    if (!(value.quality & Known)) return value.value == 0 && value.updatedMs == 0;
+    return value.updatedMs >= record.day.startMs &&
+           value.updatedMs < record.day.endMs && value.updatedMs <= record.lastSampleMs;
+}
+}
+
+bool validDayRecord(const DayRecord& record) {
+    const auto day = localDay(record.day.startMs);
+    if (!day.key || day.key != record.day.key || day.startMs != record.day.startMs ||
+        day.endMs != record.day.endMs || record.lastSampleMs < day.startMs ||
+        record.lastSampleMs >= day.endMs) return false;
+
+    for (const auto& value : record.values) {
+        if (!validDayValue(value, record, MaxDailyWh)) return false;
+    }
+    const auto& matched = record.values[index(Daily::MatchedHouse)];
+    const auto& local = record.values[index(Daily::LocalSupply)];
+    if (matched.updatedMs != local.updatedMs || local.value > matched.value + 0.001) return false;
+    for (const auto& point : record.counters) {
+        if (!std::isfinite(point.wh) || point.wh < 0 || point.wh > MaxLifetimeWh) return false;
+        if (point.utcMs) {
+            if (!plausibleUtc(point.utcMs) || point.utcMs > record.lastSampleMs) return false;
+        } else if (point.wh) {
+            return false;
+        }
+    }
+    if (!validDayValue(record.peak, record, cfg::MaxPvW)) return false;
+    for (const auto watts : record.history) {
+        if (watts != EmptyBin && watts > std::lround(cfg::MaxPvW)) return false;
+    }
+    return true;
+}
+
+bool DayEnergy::restore(const DayRecord& saved) {
+    if (!validDayRecord(saved)) return false;
+    record_ = saved;
+    previousRates_ = {};
+    pendingCounters_ = {};
+    previousPeak_ = {};
+    dirty_ = false;
+    // The restart interrupts sampled series. Cumulative meters can still close the gap.
+    for (const auto metric : rateMetrics) {
+        if (metric == Daily::Pv && cfg::UseInverterTotalForPv) continue;
+        if (record_.values[index(metric)].quality & Known) markPartial(record_.values[index(metric)]);
+    }
+    if (record_.peak.quality & Known) markPartial(record_.peak);
+    return true;
+}
+
+bool DayEnergy::advance(SampleTime now) {
+    if (!now.utcMs || now.utcMs < record_.lastSampleMs) return false;
+    if (now.utcMs >= record_.day.startMs && now.utcMs < record_.day.endMs) return true;
+    const auto day = localDay(now.utcMs);
+    if (!day.key || day.key <= record_.day.key) return false;
+
+    const auto counters = record_.counters;
+    record_ = {};
+    record_.day = day;
+    record_.lastSampleMs = day.startMs;
+    record_.counters = counters;
+    record_.history.fill(EmptyBin);
+    dirty_ = true;
+    return true;
+}
+
+void DayEnergy::markPartial(DayValue& value) {
+    if (!(value.quality & Partial)) {
+        value.quality |= Partial;
+        dirty_ = true;
+    }
+}
+
+bool DayEnergy::tick(SampleTime now) {
+    if (!advance(now)) return false;
+    for (const auto metric : rateMetrics) {
+        if (metric == Daily::Pv && cfg::UseInverterTotalForPv) continue;
+        auto& previous = previousRates_[index(metric)];
+        if (previous.watts.valid &&
+            elapsedMs(now.monotonicMs, previous.time.monotonicMs) > cfg::IntegrationGapMs) {
+            previous = {};
+            markPartial(record_.values[index(metric)]);
+        }
+    }
+    if (previousPeak_.utcMs &&
+        elapsedMs(now.monotonicMs, previousPeak_.monotonicMs) > cfg::IntegrationGapMs) {
+        previousPeak_ = {};
+        markPartial(record_.peak);
+    }
+    return true;
+}
+
+void DayEnergy::integrate(Daily metric, Reading watts, SampleTime at) {
+    auto& previous = previousRates_[index(metric)];
+    auto& value = record_.values[index(metric)];
+    if (!watts.valid) {
+        previous = {};
+        if (at.utcMs > record_.day.startMs) markPartial(value);
+        return;
+    }
+    if (previous.watts.valid && continuous(previous.time, at)) {
+        const auto start = std::max(previous.time.utcMs, record_.day.startMs);
+        const auto fullDuration = at.utcMs - previous.time.utcMs;
+        const double fraction = static_cast<double>(start - previous.time.utcMs) / fullDuration;
+        const double startW = previous.watts.value + (watts.value - previous.watts.value) * fraction;
+        const double duration = (at.monotonicMs - previous.time.monotonicMs) * (1.0 - fraction);
+        add(value, (startW + watts.value) * 0.5 * duration / MsPerHour, at.utcMs, Estimated);
+        dirty_ = true;
+    } else if (at.utcMs > record_.day.startMs) {
+        markPartial(value);
+    }
+    previous = {watts, at};
+}
+
+bool DayEnergy::counter(Counter source, Daily metric, Reading wh, SampleTime at,
+                        double maxW, uint32_t boundaryMs, uint32_t reportLagMs) {
+    if (!wh.valid) return false;
+    auto& value = record_.values[index(metric)];
+    auto& previous = record_.counters[index(source)];
+    auto& pending = pendingCounters_[index(source)];
+    const CounterPoint current{wh.value, at.utcMs};
+    if (at.utcMs <= previous.utcMs) return false;
+    if (!previous.utcMs) {
+        if (at.utcMs > record_.day.startMs) markPartial(value);
+    } else {
+        if (!plausibleDelta(previous, current, maxW, reportLagMs)) {
+            if (!pending.utcMs || !plausibleDelta(pending, current, maxW, reportLagMs)) {
+                pending = current;
+                return false;
+            }
+            // Two matching readings on the new scale. Resume without the discontinuity.
+            markPartial(value);
+            previous = pending;
+        }
+        const auto start = record_.day.startMs;
+        const auto duration = current.utcMs - previous.utcMs;
+        const double delta = current.wh - previous.wh;
+        if (previous.utcMs >= start) {
+            add(value, delta, at.utcMs, reportLagMs ? Estimated : 0);
+        } else if (at.utcMs > start && duration <= boundaryMs) {
+            const double fraction = static_cast<double>(current.utcMs - start) / duration;
+            add(value, delta * fraction, at.utcMs, Estimated);
+        } else if (at.utcMs > start) {
+            markPartial(value);
+        }
+    }
+    previous = current;
+    pending = {};
+    dirty_ = true;
+    return true;
+}
+
+void DayEnergy::trackPv(Reading watts, SampleTime at) {
+    auto& peak = record_.peak;
+    if (!watts.valid) {
+        previousPeak_ = {};
+        if (at.utcMs > record_.day.startMs) markPartial(peak);
+        return;
+    }
+    if (!continuous(previousPeak_, at) && at.utcMs > record_.day.startMs) markPartial(peak);
+    previousPeak_ = at;
+    peak.value = std::max(peak.value, watts.value);
+    peak.updatedMs = at.utcMs;
+    peak.quality |= Known;
+
+    const size_t bin = (at.utcMs - record_.day.startMs) / HistoryBinMs;
+    if (bin < record_.history.size()) {
+        auto& stored = record_.history[bin];
+        const auto measured = static_cast<uint16_t>(std::lround(watts.value));
+        stored = stored == EmptyBin ? measured : std::max(stored, measured);
+    }
+    dirty_ = true;
+}
+
+void DayEnergy::flow(SampleTime at, const FlowData& data) {
+    if (!advance(at)) return;
+    if (data.pv.valid || data.house.valid || (cfg::GridPowerFallback && data.grid.valid) ||
+        (cfg::UseInverterTotalForPv && data.inverterTotal.valid)) {
+        record_.lastSampleMs = at.utcMs;
+    }
+    if (cfg::UseInverterTotalForPv) {
+        counter(Counter::Pv, Daily::Pv, data.inverterTotal, at, cfg::MaxPvW,
+                cfg::PvCounterBoundaryMs, cfg::PvCounterReportLagMs);
+    } else {
+        integrate(Daily::Pv, data.pv, at);
+    }
+    integrate(Daily::House, data.house, at);
+    trackPv(data.pv, at);
+    if constexpr (cfg::GridPowerFallback) {
+        const auto import = data.grid.valid ? Reading::of(std::max(0.0, data.grid.value)) : Reading{};
+        const auto exportPower = data.grid.valid ? Reading::of(std::max(0.0, -data.grid.value)) : Reading{};
+        integrate(Daily::ImportEstimate, import, at);
+        integrate(Daily::ExportEstimate, exportPower, at);
+    }
+
+    Reading matchedHouse;
+    Reading localSupply;
+    Reading directPv;
+    if (data.house.valid && data.house.value == 0) {
+        matchedHouse = localSupply = Reading::of(0);
+    } else if (data.house.valid && data.grid.valid) {
+        matchedHouse = data.house;
+        const double import = std::max(0.0, data.grid.value);
+        localSupply = Reading::of(std::max(0.0, data.house.value - import));
+    }
+
+    if ((data.pv.valid && data.pv.value == 0) || (localSupply.valid && localSupply.value == 0)) {
+        directPv = Reading::of(0);
+    } else if (data.pv.valid && localSupply.valid && (data.battery.valid || !cfg::BatteryInstalled)) {
+        const double discharge = data.battery.valid ? std::max(0.0, data.battery.value) : 0.0;
+        directPv = Reading::of(std::clamp(localSupply.value - discharge, 0.0, data.pv.value));
+    }
+    integrate(Daily::DirectPv, directPv, at);
+    integrate(Daily::MatchedHouse, matchedHouse, at);
+    integrate(Daily::LocalSupply, localSupply, at);
+}
+
+bool DayEnergy::meter(SampleTime at, const MeterData& data) {
+    if (!advance(at)) return true;
+    if (data.importWh.valid || data.exportWh.valid) record_.lastSampleMs = at.utcMs;
+    const bool imported = counter(Counter::Import, Daily::Import, data.importWh, at, cfg::MaxGridW,
+                                  cfg::MeterBoundaryMs, 0);
+    const bool exported = counter(Counter::Export, Daily::Export, data.exportWh, at, cfg::MaxGridW,
+                                  cfg::MeterBoundaryMs, 0);
+    return imported && exported;
+}
+
+DayView DayEnergy::view(SampleTime now) const {
+    DayView result{record_.day, record_.values, record_.peak, {}, record_.history};
+    const auto& house = record_.values[index(Daily::MatchedHouse)];
+    const auto& supply = record_.values[index(Daily::LocalSupply)];
+    if ((house.quality & Known) && (supply.quality & Known) && house.value > 0.01) {
+        result.autonomy = {100.0 * std::clamp(supply.value / house.value, 0.0, 1.0), house.updatedMs,
+                           static_cast<uint8_t>(house.quality | supply.quality)};
+    }
+
+    // Loss of the meter is visible immediately in the status bar. Temporarily mark
+    // old counter values as partial, without losing coverage if the counters return.
+    for (const auto metric : {Daily::Import, Daily::Export, Daily::Pv}) {
+        if (metric == Daily::Pv && !cfg::UseInverterTotalForPv) continue;
+        auto& value = result.values[index(metric)];
+        const int64_t limit = metric == Daily::Pv ? cfg::StaleMs : cfg::MeterPollMs + cfg::StaleMs;
+        if ((value.quality & Known) && now.utcMs - value.updatedMs > limit) value.quality |= Partial;
+    }
+    if constexpr (cfg::GridPowerFallback) {
+        auto& imported = result.values[index(Daily::Import)];
+        auto& exported = result.values[index(Daily::Export)];
+        if (!(imported.quality & Known)) imported = result.values[index(Daily::ImportEstimate)];
+        if (!(exported.quality & Known)) exported = result.values[index(Daily::ExportEstimate)];
+    }
+    return result;
+}
