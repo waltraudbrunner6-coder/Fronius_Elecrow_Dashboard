@@ -1,3 +1,4 @@
+#include "DashboardPage.hpp"
 #include "DayEnergy.hpp"
 #include "DialInput.hpp"
 #include "Journal.hpp"
@@ -313,6 +314,12 @@ void clocksAndControls() {
     CHECK(p.next(21000) == Endpoint::Flow);
 
     DebouncedContact dial;
+    CHECK(stepPage(Page::Live, true) == Page::Daily);
+    CHECK(stepPage(Page::Daily, true) == Page::History);
+    CHECK(stepPage(Page::History, true) == Page::Live);
+    CHECK(stepPage(Page::Live, false) == Page::History);
+    CHECK(stepPage(Page::History, false) == Page::Daily);
+    CHECK(stepPage(Page::Daily, false) == Page::Live);
     CHECK(!dial.update(true, UINT32_MAX - 5, 12));
     CHECK(!dial.update(false, UINT32_MAX - 4, 12));
     CHECK(!dial.update(true, UINT32_MAX - 3, 12));

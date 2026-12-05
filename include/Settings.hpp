@@ -72,7 +72,7 @@ inline constexpr uint32_t NtpConfirmMs = 60000;
 inline constexpr uint64_t NtpColdAdvanceMs = 36ULL * 60 * 60 * 1000;
 inline constexpr uint32_t ClockJumpToleranceMs = 5000;
 
-inline constexpr uint8_t DisplayRotation = 0;            // 0/2 quer, 1/3 hoch.
+inline constexpr uint8_t DisplayRotation = 2;            // 180° im Querformat. 1/3 hoch.
 inline constexpr uint32_t DisplayPollMs = 5000;
 inline constexpr uint32_t FullRefreshMs = 300000;
 inline constexpr bool PartialRefresh = true;

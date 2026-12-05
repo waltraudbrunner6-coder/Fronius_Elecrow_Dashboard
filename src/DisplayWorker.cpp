@@ -30,7 +30,7 @@ void runDisplay(void* argument) {
     bool available = false;
     bool initialized = false;
     bool shown = false;
-    Page previousPage = Page::Overview;
+    Page previousPage = Page::Live;
     uint64_t checkedAt = 0;
     uint64_t refreshedAt = 0;
     uint64_t lastFull = 0;

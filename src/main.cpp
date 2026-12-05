@@ -72,7 +72,6 @@ void processNetwork(const NetworkEvent& event) {
     } else {
         view.smartMeter = event.status;
         if (!readable(event.status)) return;
-        view.meter = event.meter;
         lastMeterAt = event.atMs;
         if (!energy.meter(at, event.meter)) {
             view.smartMeter = DataStatus::Incomplete;
@@ -89,18 +88,18 @@ bool readDial(uint64_t now) {
                                      cfg::DialDebounceMs)) continue;
         lastButtonAt = now;
         if (contact.pin == cfg::pin::Menu) {
-            view.page = Page::Details;
+            view.page = Page::Daily;
             switched = true;
         } else if (contact.pin == cfg::pin::Back) {
-            view.page = Page::Overview;
+            view.page = Page::Live;
             switched = true;
         } else if (!switched) {
-            view.page = view.page == Page::Overview ? Page::Details : Page::Overview;
+            view.page = stepPage(view.page, contact.pin != cfg::pin::DialPrev);
             switched = true;
         }
     }
-    if (cfg::AutoReturn && view.page == Page::Details && elapsedMs(now, lastButtonAt) >= cfg::AutoReturnMs) {
-        view.page = Page::Overview;
+    if (cfg::AutoReturn && view.page != Page::Live && elapsedMs(now, lastButtonAt) >= cfg::AutoReturnMs) {
+        view.page = Page::Live;
     }
     return view.page != before;
 }
