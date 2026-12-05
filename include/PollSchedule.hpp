@@ -11,7 +11,7 @@ public:
 
     Endpoint next(uint64_t now) const {
         if (started_ && now < lastStart_ + spacingMs_) return Endpoint::None;
-        if (firstFlow_) return Endpoint::Flow;
+        if (refreshNext_ != Endpoint::None) return refreshNext_;
         if (now >= meterDue_) return Endpoint::Meter;
         return now >= flowDue_ ? Endpoint::Flow : Endpoint::None;
     }
@@ -19,7 +19,9 @@ public:
     void started(Endpoint endpoint, uint64_t now) {
         started_ = true;
         lastStart_ = now;
-        if (endpoint == Endpoint::Flow) firstFlow_ = false;
+        if (endpoint == refreshNext_) {
+            refreshNext_ = endpoint == Endpoint::Flow ? Endpoint::Meter : Endpoint::None;
+        }
     }
 
     void finished(Endpoint endpoint, bool available, uint64_t now) {
@@ -31,10 +33,11 @@ public:
         }
     }
 
-    void reconnected() {
-        firstFlow_ = true;
-        flowDue_ = meterDue_ = 0;
+    void requestRefresh() {
+        if (refreshNext_ == Endpoint::None) refreshNext_ = Endpoint::Flow;
     }
+
+    void reconnected() { refreshNext_ = Endpoint::Flow; }
 
 private:
     uint32_t flowMs_;
@@ -45,5 +48,5 @@ private:
     uint64_t flowDue_{};
     uint64_t meterDue_{};
     bool started_{};
-    bool firstFlow_{true};
+    Endpoint refreshNext_{Endpoint::Flow};
 };

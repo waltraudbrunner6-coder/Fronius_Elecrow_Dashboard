@@ -278,7 +278,7 @@ DayView DayEnergy::view(SampleTime now) const {
     for (const auto metric : {Daily::Import, Daily::Export, Daily::Pv}) {
         if (metric == Daily::Pv && !cfg::UseInverterTotalForPv) continue;
         auto& value = result.values[index(metric)];
-        const int64_t limit = metric == Daily::Pv ? cfg::StaleMs : cfg::MeterPollMs + cfg::StaleMs;
+        const int64_t limit = metric == Daily::Pv ? cfg::FlowMaxAgeMs : cfg::MeterMaxAgeMs;
         if ((value.quality & Known) && now.utcMs - value.updatedMs > limit) value.quality |= Partial;
     }
     if constexpr (cfg::GridPowerFallback) {

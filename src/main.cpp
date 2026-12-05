@@ -33,7 +33,7 @@ struct Contact {
 
 std::array<Contact, 5> contacts{{
     {cfg::pin::DialPrev}, {cfg::pin::DialNext}, {cfg::pin::DialConfirm},
-    {cfg::pin::Menu}, {cfg::pin::Back},
+    {cfg::pin::Menu}, {cfg::pin::Exit},
 }};
 
 bool readable(DataStatus status) {
@@ -82,6 +82,7 @@ void processNetwork(const NetworkEvent& event) {
 
 bool readDial(uint64_t now) {
     const auto before = view.page;
+    const auto refreshBefore = view.fullRefreshRevision;
     bool switched = false;
     for (auto& contact : contacts) {
         if (!contact.debounce.update(digitalRead(contact.pin) == LOW, static_cast<uint32_t>(now),
@@ -89,8 +90,10 @@ bool readDial(uint64_t now) {
         lastButtonAt = now;
         if (contact.pin == cfg::pin::Menu) {
             view.page = Page::Daily;
+            ++view.fullRefreshRevision;
             switched = true;
-        } else if (contact.pin == cfg::pin::Back) {
+        } else if (contact.pin == cfg::pin::Exit) {
+            requestNetworkRefresh();
             view.page = Page::Live;
             switched = true;
         } else if (!switched) {
@@ -101,7 +104,7 @@ bool readDial(uint64_t now) {
     if (cfg::AutoReturn && view.page != Page::Live && elapsedMs(now, lastButtonAt) >= cfg::AutoReturnMs) {
         view.page = Page::Live;
     }
-    return view.page != before;
+    return view.page != before || view.fullRefreshRevision != refreshBefore;
 }
 
 void writeIfDue(SampleTime now, bool timeAvailable) {
@@ -137,9 +140,9 @@ void publishView(uint64_t now, SampleTime at, bool timeAvailable) {
     view.today = energy.view(at);
     view.storageError = store.error();
     view.flowOld = lastFlowAt && (view.wifi != DataStatus::Ok || !readable(view.api) ||
-                                 elapsedMs(now, lastFlowAt) > cfg::StaleMs);
+                                 elapsedMs(now, lastFlowAt) > cfg::FlowMaxAgeMs);
     view.meterOld = lastMeterAt && (view.wifi != DataStatus::Ok || !readable(view.smartMeter) ||
-                                   elapsedMs(now, lastMeterAt) > cfg::MeterPollMs + cfg::StaleMs);
+                                   elapsedMs(now, lastMeterAt) > cfg::MeterMaxAgeMs);
     xQueueOverwrite(displayViews, &view);
 }
 }
@@ -175,6 +178,7 @@ void loop() {
     NetworkEvent event;
     while (xQueueReceive(networkEvents, &event, 0) == pdTRUE) {
         processNetwork(event);
+        ++view.networkRevision;
         changed = true;
     }
     dashboardClock.update(view.wifi == DataStatus::Ok, monotonicMs());

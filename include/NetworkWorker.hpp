@@ -15,4 +15,5 @@ struct NetworkEvent {
 };
 
 bool startNetworkWorker(QueueHandle_t events, uint64_t simulationOffsetMs);
+void requestNetworkRefresh();
 const char* statusName(DataStatus status);

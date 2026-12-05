@@ -17,6 +17,7 @@ struct FlowData {
     Reading battery;      // + Entladung, - Ladung
     Reading inverterTotal;
     Reading backup;
+    Reading batterySoc;   // Ladezustand in Prozent
 };
 
 struct MeterData {

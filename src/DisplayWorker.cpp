@@ -35,6 +35,8 @@ void runDisplay(void* argument) {
     uint64_t refreshedAt = 0;
     uint64_t lastFull = 0;
     uint64_t retryAt = 0;
+    uint32_t checkedRevision = 0;
+    uint32_t completedFullRefreshRevision = 0;
 
     for (;;) {
         esp_task_wdt_reset();
@@ -43,18 +45,23 @@ void runDisplay(void* argument) {
         if (!available || now < retryAt) continue;
 
         const bool pageChanged = shown && view.page != previousPage;
-        const bool periodicFull = shown && elapsedMs(now, lastFull) >= cfg::FullRefreshMs;
+        const bool forceFull = view.fullRefreshRevision != completedFullRefreshRevision ||
+                               (shown && elapsedMs(now, lastFull) >= cfg::FullRefreshMs);
         const auto interval = cfg::PartialRefresh ? cfg::DisplayPollMs
                                                  : std::max(cfg::DisplayPollMs, cfg::FullOnlyMinMs);
         const bool pageReady = pageChanged && elapsedMs(now, refreshedAt) >= PageChangeSpacingMs;
-        if (shown && !pageReady && !periodicFull && elapsedMs(now, checkedAt) < interval) continue;
+        const auto minDataSpacing = cfg::PartialRefresh ? PageChangeSpacingMs : cfg::FullOnlyMinMs;
+        const bool dataReady = view.networkRevision != checkedRevision &&
+                               elapsedMs(now, refreshedAt) >= minDataSpacing;
+        if (shown && !pageReady && !dataReady && !forceFull && elapsedMs(now, checkedAt) < interval) continue;
 
         checkedAt = now;
+        checkedRevision = view.networkRevision;
         renderDashboard(canvas, view);
-        const bool full = !shown || !cfg::PartialRefresh || periodicFull ||
+        const bool full = !shown || !cfg::PartialRefresh || forceFull ||
                           (pageChanged && cfg::FullRefreshOnPageChange);
         const auto* frame = canvas.getBuffer();
-        if (shown && !periodicFull && memcmp(frame, previous, sizeof(previous)) == 0) continue;
+        if (shown && !forceFull && memcmp(frame, previous, sizeof(previous)) == 0) continue;
 
         if (!initialized) initialized = panel.begin();
         if (!initialized || !(full ? panel.full(frame) : panel.partial(frame, previous))) {
@@ -68,7 +75,10 @@ void runDisplay(void* argument) {
         shown = true;
         previousPage = view.page;
         refreshedAt = now;
-        if (full) lastFull = now;
+        if (full) {
+            lastFull = now;
+            completedFullRefreshRevision = view.fullRefreshRevision;
+        }
         logMessage("[EPD] %s, %llu ms\n", full ? "Vollrefresh" : "Teilrefresh",
                    static_cast<unsigned long long>(monotonicMs() - now));
     }

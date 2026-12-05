@@ -50,16 +50,22 @@ inline constexpr double MaxGridW = 55000;
 inline constexpr double MaxBatteryW = 16000;
 inline constexpr double DirectionDeadbandW = 10;          // Nur für die Anzeige.
 
-inline constexpr uint32_t FlowPollMs = 5000;
-inline constexpr uint32_t MeterPollMs = 30000;
+inline constexpr uint32_t DataRefreshMs = 5 * 60 * 1000;  // PowerFlow und Smart Meter im Normalbetrieb.
+inline constexpr bool Simulation = DASHBOARD_SIMULATION != 0;
+inline constexpr uint32_t SimFlowPollMs = 5000;
+inline constexpr uint32_t SimMeterPollMs = 30000;
+inline constexpr uint32_t FlowPollMs = Simulation ? SimFlowPollMs : DataRefreshMs;
+inline constexpr uint32_t MeterPollMs = Simulation ? SimMeterPollMs : DataRefreshMs;
 inline constexpr uint32_t SolarApiMinSpacingMs = 4000;   // Fronius Solar API V1, §2.6.
 inline constexpr uint32_t WifiRetryMs = 10000;
 inline constexpr uint32_t ApiRetryMs = 10000;
 inline constexpr uint32_t ApiTimeoutMs = 3000;
-inline constexpr uint32_t StaleMs = 20000;
-inline constexpr uint32_t IntegrationGapMs = 20000;
-inline constexpr uint32_t MeterBoundaryMs = 90000;
-inline constexpr uint32_t PvCounterBoundaryMs = 600000;
+inline constexpr uint32_t StaleMs = 20000;               // Toleranz zusätzlich zum regulären Abfragetakt.
+inline constexpr uint32_t FlowMaxAgeMs = FlowPollMs + StaleMs;
+inline constexpr uint32_t MeterMaxAgeMs = MeterPollMs + StaleMs;
+inline constexpr uint32_t IntegrationGapMs = FlowMaxAgeMs;
+inline constexpr uint32_t MeterBoundaryMs = MeterMaxAgeMs > 90000 ? MeterMaxAgeMs : 90000;
+inline constexpr uint32_t PvCounterBoundaryMs = FlowMaxAgeMs > 600000 ? FlowMaxAgeMs : 600000;
 inline constexpr uint32_t PvCounterReportLagMs = 300000;
 inline constexpr uint32_t SaveIntervalMs = 300000;
 
@@ -73,17 +79,16 @@ inline constexpr uint64_t NtpColdAdvanceMs = 36ULL * 60 * 60 * 1000;
 inline constexpr uint32_t ClockJumpToleranceMs = 5000;
 
 inline constexpr uint8_t DisplayRotation = 2;            // 180° im Querformat. 1/3 hoch.
-inline constexpr uint32_t DisplayPollMs = 5000;
-inline constexpr uint32_t FullRefreshMs = 300000;
+inline constexpr uint32_t DisplayPollMs = 5000;           // Prüfung lokaler Anzeigeänderungen.
+inline constexpr uint32_t FullRefreshMs = 30 * 60 * 1000;
 inline constexpr bool PartialRefresh = true;
-inline constexpr bool FullRefreshOnPageChange = true;
+inline constexpr bool FullRefreshOnPageChange = false;
 inline constexpr uint32_t FullOnlyMinMs = 30000;         // Schont das Panel bei deaktiviertem Teilrefresh.
 inline constexpr bool AutoReturn = true;
 inline constexpr uint32_t AutoReturnMs = 60000;
 inline constexpr uint32_t DialDebounceMs = 12;
 
 inline constexpr bool Debug = true;
-inline constexpr bool Simulation = DASHBOARD_SIMULATION != 0;
 inline constexpr uint32_t SimStageMs = 30000;
 inline constexpr bool OtaEnabled = DASH_OTA_ENABLED != 0;
 inline constexpr char OtaHostname[] = "fronius-dashboard";
@@ -103,12 +108,13 @@ inline constexpr int DialPrev = 6;
 inline constexpr int DialNext = 4;
 inline constexpr int DialConfirm = 5;
 inline constexpr int Menu = 2;
-inline constexpr int Back = 1;
+inline constexpr int Exit = 1;
 }
 
 static_assert(DisplayRotation < 4, "DisplayRotation must be 0..3");
 static_assert(!OtaEnabled || sizeof(OtaPassword) >= 17, "OTA requires a separate password of at least 16 characters");
-static_assert(FlowPollMs >= SolarApiMinSpacingMs && SolarApiMinSpacingMs >= 4000, "Fronius request pacing");
+static_assert(DataRefreshMs >= SolarApiMinSpacingMs && SimFlowPollMs >= SolarApiMinSpacingMs &&
+              SimMeterPollMs >= SolarApiMinSpacingMs && SolarApiMinSpacingMs >= 4000, "Fronius request pacing");
 static_assert(ApiTimeoutMs > 0 && ApiTimeoutMs <= 10000, "HTTP timeout out of bounds");
 static_assert(DisplayPollMs >= 1000 && FullRefreshMs >= DisplayPollMs, "Display intervals out of bounds");
 static_assert(MaxPvW < 65535 && MaxPvW > 0, "PV range must fit the history bins");

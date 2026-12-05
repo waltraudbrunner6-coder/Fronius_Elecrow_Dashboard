@@ -8,6 +8,7 @@
 #include "SolarApi.hpp"
 #include "TimeModel.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -47,7 +48,7 @@ SampleTime at(int64_t ms) { return {dayStart + ms, static_cast<uint64_t>(ms + 60
 DayValue daily(const DayView& data, Daily metric) { return data.values[static_cast<size_t>(metric)]; }
 
 FlowData flow(double pv, double house, double grid, double battery) {
-    return {Reading::of(pv), Reading::of(house), Reading::of(grid), Reading::of(battery), {}, {}};
+    return {Reading::of(pv), Reading::of(house), Reading::of(grid), Reading::of(battery), {}, {}, {}};
 }
 
 MeterData meter(double imported, double exported) {
@@ -58,7 +59,7 @@ MeterData meter(double imported, double exported) {
 }
 
 void parsing() {
-    const std::string full = R"({"Head":{"Status":{"Code":0}},"Body":{"Data":{"Site":{"P_PV":5710.75,"P_Load":-2110.5,"P_Grid":-2500,"P_Akku":-1000,"E_Day":null,"E_Total":7945123.75,"Meter_Location":"grid","BackupMode":false}}}})";
+    const std::string full = R"({"Head":{"Status":{"Code":0}},"Body":{"Data":{"Site":{"P_PV":5710.75,"P_Load":-2110.5,"P_Grid":-2500,"P_Akku":-1000,"E_Day":null,"E_Total":7945123.75,"Meter_Location":"grid","BackupMode":false},"Inverters":{"1":{"Battery_Mode":"normal","SOC":72.5}}}}})";
     FlowData values;
     CHECK(parseFlow(full.data(), full.size(), values) == DataStatus::Ok);
     CHECK(near(values.pv.value, 5710.75));
@@ -66,12 +67,28 @@ void parsing() {
     CHECK(values.grid.value < 0 && values.battery.value < 0);
     CHECK(values.inverterTotal.valid && near(values.inverterTotal.value, 7945123.75));
     CHECK(values.backup.valid && values.backup.value == 0);
+    CHECK(values.batterySoc.valid && near(values.batterySoc.value, 72.5));
+
+    const auto parseCharge = [&](const char* charge, const char* mode) {
+        auto sample = full;
+        sample.replace(sample.find("72.5"), 4, charge);
+        sample.replace(sample.find("normal"), 6, mode);
+        CHECK(parseFlow(sample.data(), sample.size(), values) == DataStatus::Ok);
+        return values.batterySoc;
+    };
+    const auto emptyBattery = parseCharge("0", "normal");
+    CHECK(emptyBattery.valid && emptyBattery.value == 0);
+    CHECK(!parseCharge("0.0", "disabled").valid);
+    CHECK(!parseCharge("null", "normal").valid);
+    CHECK(!parseCharge("101", "normal").valid);
+    CHECK(!parseCharge("\"72\"", "normal").valid);
 
     const std::string sparse = R"({"Head":{"Status":{"Code":0}},"Body":{"Data":{"Site":{"P_PV":0,"P_Load":null,"P_Grid":12,"P_Akku":"0","Meter_Location":"load","BackupMode":true}}}})";
     CHECK(parseFlow(sparse.data(), sparse.size(), values) == DataStatus::Incomplete);
     CHECK(values.pv.valid && values.pv.value == 0);
     CHECK(!values.house.valid && !values.grid.valid && !values.battery.valid);
     CHECK(values.backup.valid && values.backup.value != 0);
+    CHECK(!values.batterySoc.valid);
 
     const std::string outside = R"({"Head":{"Status":{"Code":0}},"Body":{"Data":{"Site":{"P_PV":90000000,"P_Load":150,"P_Akku":false,"P_Grid":0,"Meter_Location":"grid"}}}})";
     CHECK(parseFlow(outside.data(), outside.size(), values) == DataStatus::Incomplete);
@@ -234,18 +251,34 @@ void meterDiscontinuities() {
     CHECK(daily(data, Daily::Import).quality & Partial);
 }
 
+void powerAtRegularCadence() {
+    DayEnergy energy;
+    const auto sample = flow(1200, 600, 0, 0);
+    energy.flow(at(0), sample);
+    CHECK(energy.tick(at(cfg::FlowPollMs - 1)));
+    energy.flow(at(cfg::FlowPollMs), sample);
+    const auto value = daily(energy.view(at(cfg::FlowPollMs)), Daily::Pv);
+    CHECK(near(value.value, 1200.0 * cfg::FlowPollMs / 3600000));
+    CHECK(value.quality == (Known | Estimated));
+    const auto afterGap = at(int64_t{cfg::FlowPollMs} + cfg::IntegrationGapMs + 1);
+    CHECK(energy.tick(afterGap));
+    CHECK(daily(energy.view(afterGap), Daily::Pv).quality & Partial);
+}
+
 void dayBoundaries() {
     DayEnergy nearBoundary;
-    nearBoundary.meter(at(-15000), meter(40000, 60000));
+    const auto halfMeterInterval = static_cast<int64_t>(cfg::MeterPollMs / 2);
+    nearBoundary.meter(at(-halfMeterInterval), meter(40000, 60000));
     nearBoundary.flow(at(-5000), flow(720, 360, 0, 0));
     CHECK(nearBoundary.tick(at(0)));
     CHECK(nearBoundary.record().day.key == 20260601);
-    CHECK(nearBoundary.meter(at(15000), meter(40060, 60000)));
-    nearBoundary.flow(at(16000), flow(720, 360, 0, 0));
-    auto data = nearBoundary.view(at(16000));
-    CHECK(near(daily(data, Daily::Import).value, 30));
+    CHECK(nearBoundary.meter(at(halfMeterInterval), meter(40020, 60000)));
+    const auto afterGap = at(std::max<int64_t>(cfg::IntegrationGapMs, halfMeterInterval + 1));
+    nearBoundary.flow(afterGap, flow(720, 360, 0, 0));
+    auto data = nearBoundary.view(afterGap);
+    CHECK(near(daily(data, Daily::Import).value, 10));
     CHECK(daily(data, Daily::Import).quality & Estimated);
-    // The sample after the 20-second limit is not integrated.
+    // The sample beyond the configured tolerance is not integrated.
     CHECK(!(daily(data, Daily::Pv).quality & Known));
 
     DayEnergy continuous;
@@ -271,6 +304,38 @@ void dayBoundaries() {
     CHECK(autumn.endMs - autumn.startMs == 25 * 3600000LL);
     CHECK(localDay(autumn.endMs - 1).key == 20261025);
     CHECK(localDay(autumn.endMs).key == 20261026);
+}
+
+void manualRefresh() {
+    constexpr uint64_t Interval = 300000;
+    constexpr uint64_t Spacing = 4000;
+    constexpr uint64_t PressedAt = 60000;
+    PollSchedule p(Interval, Interval, 10000, Spacing);
+    p.started(Endpoint::Flow, 0);
+    p.finished(Endpoint::Flow, true, 100);
+    CHECK(p.next(Spacing) == Endpoint::Meter);
+    p.started(Endpoint::Meter, Spacing);
+    p.finished(Endpoint::Meter, true, Spacing + 100);
+    CHECK(p.next(PressedAt) == Endpoint::None);
+    CHECK(p.next(Interval - 1) == Endpoint::None);
+    CHECK(p.next(Interval) == Endpoint::Flow);
+
+    p.requestRefresh();
+    CHECK(p.next(PressedAt) == Endpoint::Flow);
+    p.started(Endpoint::Flow, PressedAt);
+    p.finished(Endpoint::Flow, true, PressedAt + 100);
+    p.requestRefresh();
+    CHECK(p.next(PressedAt + Spacing - 1) == Endpoint::None);
+    CHECK(p.next(PressedAt + Spacing) == Endpoint::Meter);
+    p.started(Endpoint::Meter, PressedAt + Spacing);
+    p.finished(Endpoint::Meter, true, PressedAt + Spacing + 100);
+    CHECK(p.next(Interval) == Endpoint::None);
+    CHECK(p.next(PressedAt + Interval) == Endpoint::Flow);
+
+    const auto secondPress = PressedAt + Spacing + 200;
+    p.requestRefresh();
+    CHECK(p.next(secondPress) == Endpoint::None);
+    CHECK(p.next(PressedAt + 2 * Spacing) == Endpoint::Flow);
 }
 
 void clocksAndControls() {
@@ -347,8 +412,12 @@ void simulator() {
         const auto status = parseFlow(body, strlen(body), f);
         CHECK(status == (stage == 8 ? DataStatus::Invalid
                       : stage == 4 || stage == 7 ? DataStatus::Incomplete : DataStatus::Ok));
-        if (stage == 0) CHECK(f.pv.value > 8000 && f.grid.value < 0 && f.battery.value < 0);
+        if (stage == 0) {
+            CHECK(f.pv.value > 8000 && f.grid.value < 0 && f.battery.value < 0);
+            CHECK(f.batterySoc.valid && near(f.batterySoc.value, 72.5));
+        }
         if (stage == 2) CHECK(f.pv.valid && f.pv.value == 0 && f.battery.value > 0);
+        if (stage == 4) CHECK(!f.batterySoc.valid);
         if (stage == 7) CHECK(f.backup.value == 1 && !f.grid.valid);
         const int meterResult = simulateReply(Endpoint::Meter, elapsed, body, sizeof(body));
         if (stage == 8) {
@@ -363,7 +432,7 @@ void simulator() {
 
 void simulatedDay() {
     DayEnergy energy;
-    PollSchedule p(cfg::FlowPollMs, cfg::MeterPollMs, cfg::ApiRetryMs, cfg::SolarApiMinSpacingMs);
+    PollSchedule p(cfg::SimFlowPollMs, cfg::SimMeterPollMs, cfg::ApiRetryMs, cfg::SolarApiMinSpacingMs);
     char body[1500];
     bool wifi = false;
     int restores = 0;
@@ -415,8 +484,10 @@ int main() {
     batteryAndZero();
     outageAndRestart();
     meterDiscontinuities();
+    powerAtRegularCadence();
     dayBoundaries();
     clocksAndControls();
+    manualRefresh();
     simulator();
     simulatedDay();
     std::cout << checks << " Prüfungen bestanden\n";

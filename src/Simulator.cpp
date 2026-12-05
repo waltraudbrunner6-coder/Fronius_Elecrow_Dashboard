@@ -15,20 +15,21 @@ struct Stage {
     double house;
     double grid;
     double battery;
+    double charge;
     Situation situation;
 };
 
 constexpr Stage stages[] = {
-    {8200, 2200, -4500, -1200, Situation::Normal},
-    {230,   740,   520,     0, Situation::Normal},
-    {0,     670,    20,   750, Situation::Normal},
-    {0,       0,     0,     0, Situation::Normal},
-    {3800, 1040, -1700,  -950, Situation::Missing},
-    {130,  1520,  2440,  -920, Situation::Offline},
-    {5200, 1900, -2400,  -750, Situation::MeterMissing},
-    {620,  1190,     0,   690, Situation::Backup},
-    {420,  1320,   940,     0, Situation::BadResponse},
-    {3270,  840, -2130,  -210, Situation::Normal},
+    {8200, 2200, -4500, -1200, 72.5, Situation::Normal},
+    {230,   740,   520,     0, 84.0, Situation::Normal},
+    {0,     670,    20,   750, 35.0, Situation::Normal},
+    {0,       0,     0,     0,  0.0, Situation::Normal},
+    {3800, 1040, -1700,  -950, 42.0, Situation::Missing},
+    {130,  1520,  2440,  -920, 45.0, Situation::Offline},
+    {5200, 1900, -2400,  -750, 52.0, Situation::MeterMissing},
+    {620,  1190,     0,   690, 18.0, Situation::Backup},
+    {420,  1320,   940,     0, 16.0, Situation::BadResponse},
+    {3270,  840, -2130,  -210, 63.0, Situation::Normal},
 };
 
 constexpr uint64_t cycleMs = std::size(stages) * uint64_t{cfg::SimStageMs};
@@ -77,17 +78,20 @@ int simulateReply(Endpoint endpoint, uint64_t elapsedMs, char* json, size_t capa
         char pv[24] = "null";
         char grid[24] = "null";
         char battery[24] = "null";
+        char charge[12] = "null";
         if (stage.situation != Situation::Missing) {
             snprintf(pv, sizeof(pv), "%.1f", stage.pv);
             snprintf(battery, sizeof(battery), "%.1f", stage.battery);
+            snprintf(charge, sizeof(charge), "%.1f", stage.charge);
         }
         if (stage.situation != Situation::Backup) snprintf(grid, sizeof(grid), "%.1f", stage.grid);
         snprintf(json, capacity,
                  "{\"Head\":{\"Status\":{\"Code\":0}},\"Body\":{\"Data\":{\"Site\":{"
                  "\"P_PV\":%s,\"P_Load\":%.1f,\"P_Grid\":%s,\"P_Akku\":%s,"
-                 "\"Meter_Location\":\"grid\",\"BackupMode\":%s,\"E_Day\":null,\"E_Total\":%.2f}}}}",
+                 "\"Meter_Location\":\"grid\",\"BackupMode\":%s,\"E_Day\":null,\"E_Total\":%.2f},"
+                 "\"Inverters\":{\"1\":{\"Battery_Mode\":\"normal\",\"SOC\":%s}}}}}",
                  pv, -stage.house, grid, battery,
-                 stage.situation == Situation::Backup ? "true" : "false", totals.pv);
+                 stage.situation == Situation::Backup ? "true" : "false", totals.pv, charge);
     } else {
         const char* serial = stage.situation == Situation::MeterMissing ? "000000000" : cfg::MeterSerial;
         snprintf(json, capacity,

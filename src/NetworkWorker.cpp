@@ -22,6 +22,7 @@ struct WorkerState {
 };
 
 WorkerState worker;
+TaskHandle_t networkTask;
 
 bool usable(DataStatus status) {
     return status == DataStatus::Ok || status == DataStatus::Incomplete;
@@ -154,6 +155,7 @@ void runNetwork(void*) {
 
     for (;;) {
         esp_task_wdt_reset();
+        if (ulTaskNotifyTake(pdTRUE, 0)) schedule.requestRefresh();
         const auto now = monotonicMs();
         const bool wifi = cfg::Simulation ? simulatedWifi(worker.simulationOffsetMs + now)
                                           : wifiConfigured && WiFi.status() == WL_CONNECTED;
@@ -209,7 +211,11 @@ void runNetwork(void*) {
 
 bool startNetworkWorker(QueueHandle_t events, uint64_t offsetMs) {
     worker = {events, offsetMs};
-    return xTaskCreatePinnedToCore(runNetwork, "solar-api", 11264, nullptr, 1, nullptr, 0) == pdPASS;
+    return xTaskCreatePinnedToCore(runNetwork, "solar-api", 11264, nullptr, 1, &networkTask, 0) == pdPASS;
+}
+
+void requestNetworkRefresh() {
+    if (networkTask) xTaskNotifyGive(networkTask);
 }
 
 const char* statusName(DataStatus status) {

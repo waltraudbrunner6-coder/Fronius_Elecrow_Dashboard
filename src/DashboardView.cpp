@@ -23,11 +23,10 @@ struct Layout {
     int margin;
     int titleBaseline;
     int headerRule;
-    int liveFooterHeight;
 };
 
-constexpr Layout Landscape{24, 37, 51, 53};
-constexpr Layout Portrait{16, 40, 81, 132};
+constexpr Layout Landscape{24, 37, 51};
+constexpr Layout Portrait{16, 40, 81};
 
 struct Area {
     int x;
@@ -50,6 +49,7 @@ constexpr Type Small{&FreeSans9pt7b};
 constexpr Type SmallBold{&FreeSansBold9pt7b};
 constexpr Type LiveNumber{&FreeSansBold18pt7b, 2};
 constexpr Type DailyNumber{&FreeSansBold24pt7b};
+constexpr Type QualityMark{&FreeSansBold18pt7b};
 
 struct TextBounds {
     int x;
@@ -229,6 +229,7 @@ struct LiveTile {
     const char* label;
     Reading reading;
     int8_t direction{};
+    Reading charge{};
 };
 
 void flowLabel(Adafruit_GFX& gfx, const LiveTile& tile, int x, int baseline) {
@@ -255,7 +256,13 @@ void liveTile(Adafruit_GFX& gfx, const LiveTile& tile, Area area, bool portrait)
     const int labelY = area.y + 29;
     const int valueY = area.y + (portrait ? 88 : 99);
     icon(gfx, tile.symbol, area.x, labelY - 20);
-    textAt(gfx, tile.label, area.x + 33, labelY, portrait ? Body : SmallBold);
+    const int labelX = area.x + 33;
+    const int labelWidth = textAt(gfx, tile.label, labelX, labelY, portrait ? Body : SmallBold);
+    if (tile.symbol == Icon::Battery && cfg::BatteryInstalled) {
+        char charge[16] = "-- %";
+        if (tile.charge.valid) snprintf(charge, sizeof(charge), "%d %%", static_cast<int>(std::lround(tile.charge.value)));
+        textAt(gfx, charge, labelX + labelWidth + 10, labelY, SmallBold);
+    }
     valueAt(gfx, power(tile.reading), area.x, valueY, area.w, LiveNumber,
             portrait ? UnitPosition::Inline : UnitPosition::Below, portrait ? Body : Small);
     if (tile.symbol == Icon::Grid || tile.symbol == Icon::Battery) {
@@ -263,86 +270,69 @@ void liveTile(Adafruit_GFX& gfx, const LiveTile& tile, Area area, bool portrait)
     }
 }
 
-const char* statusText(DataStatus status, bool old = false) {
+const char* issueText(DataStatus status) {
     switch (status) {
-        case DataStatus::Ok: return old ? "Alt" : "OK";
-        case DataStatus::Incomplete: return old ? "Alt" : "Teilwerte";
-        case DataStatus::Offline: return "Getrennt";
+        case DataStatus::Ok: return "";
+        case DataStatus::Incomplete: return "Teilwerte";
+        case DataStatus::Offline: return "getrennt";
         case DataStatus::HttpError: return "HTTP-Fehler";
         case DataStatus::Invalid: return "JSON-Fehler";
-        case DataStatus::MissingMeter: return "Fehlt";
+        case DataStatus::MissingMeter: return "fehlt";
         case DataStatus::MeterLocation: return "Messpunkt?";
-        case DataStatus::MeterStale: return "Alt";
+        case DataStatus::MeterStale: return "alt";
         case DataStatus::Config: return "Setup";
-        case DataStatus::Waiting: return "Wartet";
+        case DataStatus::Waiting: return "wartet";
     }
     return "?";
 }
 
-void liveHeader(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layout, bool portrait) {
-    heading(gfx, layout, "Aktuelle Daten");
-    const int baseline = portrait ? layout.headerRule - 17 : layout.titleBaseline;
-    const int right = gfx.width() - layout.margin;
-    const int left = portrait ? layout.margin : gfx.width() / 2;
-    if (cfg::Simulation) {
-        textAt(gfx, "SIM", left, baseline, SmallBold);
-    } else if (view.clock == ClockStatus::Waiting) {
-        textAt(gfx, "Zeit fehlt", left, baseline, Small);
-    } else if (view.clock == ClockStatus::Holdover) {
-        textAt(gfx, "Zeit lokal", left, baseline, Small);
-    }
-
-    if (view.flow.backup.valid && view.flow.backup.value > 0 && !view.flowOld) {
-        const char* label = "Notstrom aktiv";
-        const int width = textBounds(gfx, label, SmallBold).width + 20;
-        gfx.fillRoundRect(right - width, baseline - 17, width, 25, 4, Black);
-        textAt(gfx, label, right - width + 10, baseline, SmallBold, White);
-    }
-}
-
-void liveStatus(Adafruit_GFX& gfx, const DashboardView& view, Area area, bool portrait) {
-    gfx.drawFastHLine(area.x, area.y, area.w, Black);
-    char time[8];
-    formatTime(time, view.lastFlowUtcMs);
-    char stand[28];
-    snprintf(stand, sizeof(stand), "%s%s", time, view.flowOld ? "  Daten alt" : "");
-
-    const bool connected = view.wifi == DataStatus::Ok;
-    const char* labels[] = {"Stand", "WLAN", "Solar API", "Smart Meter", "NVS"};
-    const char* values[] = {stand, statusText(view.wifi),
-                            statusText(connected ? view.api : DataStatus::Offline, view.flowOld),
-                            statusText(connected ? view.smartMeter : DataStatus::Offline, view.meterOld),
-                            view.storageError ? "Fehler" : "OK"};
-    if (portrait) {
-        textAt(gfx, labels[0], area.x, area.y + 21, Small);
-        textRight(gfx, values[0], area.right(), area.y + 21, SmallBold);
-        for (int i = 1; i < 5; ++i) {
-            const int column = (i - 1) % 2;
-            const int row = (i - 1) / 2;
-            const int x = area.x + column * area.w / 2;
-            const int y = area.y + 47 + row * 42;
-            textAt(gfx, labels[i], x, y, Small);
-            textAt(gfx, values[i], x, y + 18, SmallBold);
-        }
+int liveHeader(Adafruit_GFX& gfx, const DashboardView& view, Layout layout, bool portrait) {
+    char wifi[24]{}, api[24]{}, meter[24]{}, age[32]{};
+    if (view.wifi != DataStatus::Ok) {
+        snprintf(wifi, sizeof(wifi), "WLAN %s", issueText(view.wifi));
     } else {
-        constexpr int ColumnOffsets[] = {0, 25, 41, 63, 85};
-        for (int i = 0; i < 5; ++i) {
-            const int x = area.x + area.w * ColumnOffsets[i] / 100;
-            textAt(gfx, labels[i], x, area.y + 20, Small);
-            textAt(gfx, values[i], x, area.y + 40, SmallBold);
+        if (view.api != DataStatus::Ok) snprintf(api, sizeof(api), "API %s", issueText(view.api));
+        if (view.smartMeter != DataStatus::Ok || view.meterOld) {
+            const auto* issue = view.smartMeter == DataStatus::Ok ? "alt" : issueText(view.smartMeter);
+            snprintf(meter, sizeof(meter), "Meter %s", issue);
         }
     }
+    if (view.flowOld) {
+        char time[8];
+        formatTime(time, view.lastFlowUtcMs);
+        snprintf(age, sizeof(age), "Daten alt (%s)", time);
+    }
+    const bool backup = view.flow.backup.valid && view.flow.backup.value > 0 && !view.flowOld;
+    const char* clock = view.clock == ClockStatus::Waiting ? "Zeit fehlt"
+                        : view.clock == ClockStatus::Holdover ? "Zeit lokal" : "";
+    const char* notices[] = {backup ? "Notstrom aktiv" : "", wifi, api, meter, age,
+                             view.storageError ? "NVS-Fehler" : "", clock, cfg::Simulation ? "SIM" : ""};
+    const int left = portrait ? layout.margin : gfx.width() / 2 - 63;
+    const int right = gfx.width() - layout.margin;
+    int x = left;
+    int baseline = layout.titleBaseline + (portrait ? 22 : 0);
+    for (const auto* notice : notices) {
+        if (!*notice) continue;
+        const auto width = textBounds(gfx, notice, SmallBold).width;
+        if (x + width > right) {
+            x = left;
+            baseline += 20;
+        }
+        x += textAt(gfx, notice, x, baseline, SmallBold) + 15;
+        layout.headerRule = std::max(layout.headerRule, baseline + 12);
+    }
+    heading(gfx, layout, "Aktuelle Daten");
+    return layout.headerRule;
 }
 
 void livePage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layout, bool portrait) {
-    liveHeader(gfx, view, layout, portrait);
-    const int footerY = gfx.height() - layout.liveFooterHeight;
-    const Area body{layout.margin, layout.headerRule + 10, gfx.width() - 2 * layout.margin,
-                    footerY - layout.headerRule - 19};
+    const int headerBottom = liveHeader(gfx, view, layout, portrait);
+    const int bodyY = headerBottom + (portrait ? 13 : 25);
+    const Area body{layout.margin, bodyY, gfx.width() - 2 * layout.margin, gfx.height() - bodyY - 20};
     const LiveTile tiles[] = {{Icon::Sun, "PV-Produktion", view.flow.pv},
                               {Icon::House, "Hausverbrauch", view.flow.house},
                               {Icon::Grid, "Stromnetz", view.flow.grid, view.gridDirection},
-                              {Icon::Battery, "Batterie", view.flow.battery, view.batteryDirection}};
+                              {Icon::Battery, "Batterie", view.flow.battery, view.batteryDirection, view.flow.batterySoc}};
     for (int i = 0; i < 4; ++i) {
         if (portrait) {
             const int rowHeight = body.h / 4;
@@ -357,7 +347,6 @@ void livePage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layout
             liveTile(gfx, tiles[i], {x + (i ? Inset : 0), body.y, columnWidth - 2 * Inset, body.h}, false);
         }
     }
-    liveStatus(gfx, view, {body.x, footerY, body.w, layout.liveFooterHeight}, portrait);
 }
 
 struct DayMetric {
@@ -368,7 +357,7 @@ struct DayMetric {
 
 void metricHeading(Adafruit_GFX& gfx, const DayMetric& metric, Area area, int baseline, Type type) {
     textAt(gfx, metric.label, area.x, baseline, type);
-    textRight(gfx, qualityMark(metric.reading), area.right(), baseline, SmallBold);
+    textRight(gfx, qualityMark(metric.reading), area.right(), baseline + 4, QualityMark);
 }
 
 void dailyTile(Adafruit_GFX& gfx, const DayMetric& metric, Area area, bool portrait) {
@@ -376,7 +365,7 @@ void dailyTile(Adafruit_GFX& gfx, const DayMetric& metric, Area area, bool portr
     const int valueX = portrait ? area.x + area.w / 2 : area.x;
     if (portrait) {
         textAt(gfx, metric.label, area.x, area.y + 32, SmallBold);
-        textRight(gfx, qualityMark(metric.reading), area.right(), valueY + UnitLineOffset, SmallBold);
+        textRight(gfx, qualityMark(metric.reading), area.right(), valueY + UnitLineOffset + 4, QualityMark);
     } else {
         metricHeading(gfx, metric, area, area.y + 21, Body);
     }
@@ -444,7 +433,10 @@ void dailyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layou
     autonomyTile(gfx, timeKnown ? view.today.autonomy : DayValue{}, autonomy);
 
     gfx.drawFastHLine(body.x, footerY, body.w, Black);
-    textAt(gfx, "~ ca.    * Teilwert", body.x, footerY + 23, Small);
+    int x = body.x + textAt(gfx, "~", body.x, footerY + 29, QualityMark) + 7;
+    x += textAt(gfx, "ca.", x, footerY + 23, Small) + 20;
+    x += textAt(gfx, "*", x, footerY + 29, QualityMark) + 7;
+    textAt(gfx, "Teilwert", x, footerY + 23, Small);
 }
 
 int64_t tickTime(const CivilDay& day, int hour) {

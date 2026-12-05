@@ -62,22 +62,22 @@ Firmware für das monochrome Elecrow CrowPanel ESP32-S3 5.79″ und den Fronius 
 | EPD BUSY | 48 | High während eines Refreshs |
 | EPD Versorgung | 7 | High aktiviert das Panel |
 | Regler zurück / vor / Druck | 6 / 4 / 5 | Jeweils eigener Kontakt, aktiv Low |
-| Menü / Zurück | 2 / 1 | Aktiv Low |
+| Menü / Exit | 2 / 1 | Aktiv Low |
 
 Belegung und 800 Controller-Spalten für 792 sichtbare Pixel stammen aus Elecrows Schaltplan, `5.79_key` und `5.79_partial_refresh`. Der modellspezifische Treiber in `src/Panel.cpp` adressiert beide SSD1683 separat und berücksichtigt das gemeinsame Byte an der Displaynaht. Er benutzt die im Controller hinterlegten Wellenformen. [Elecrow-Herstellerrepo mit Schaltplan und Beispielen](https://github.com/Elecrow-RD/CrowPanel-ESP32-5.79-E-paper-HMI-Display-with-272-792/tree/453aa9ec9ccb94bc0c91c81c68eaeef851317aee) · [Unabhängige Messungen an diesem Panel](https://github.com/tommyothen/esphome-crowpanel-epaper/blob/a924be0c7a26031ee600e452ee32549092df5d0f/docs/crowpanel-579.md)
 
 ## Bedienung
 
-- **Aktuelle Daten** zeigen PV-Produktion, Hausverbrauch, Netz- und Batteriefluss mit großen Zahlen. Pfeile und Text kennzeichnen die Richtung. Unten stehen der letzte erfolgreiche Abruf und die Zustände von WLAN, Solar API, Smart Meter und NVS. Aktiver Notstrom erscheint in der Kopfzeile.
+- **Aktuelle Daten** zeigen PV-Produktion, Hausverbrauch, Netz- und Batteriefluss mit großen Zahlen. Pfeile und Text kennzeichnen die Richtung. In der Zeile **Batterie** steht der Ladestand in Prozent. Hinweise zu Verbindungsproblemen, alten Daten, Zeit, Speicher und aktivem Notstrom erscheinen neben oder unter der Überschrift.
 - **Tagesdaten** gruppieren PV-Ertrag und PV-Spitze, Verbrauch und direkten PV-Eigenverbrauch sowie Einspeisung und Netzbezug. Die Autarkie steht in einem eigenen Feld mit Prozentwert und Balken.
 - **PV-Verlauf** zeigt die 5-Minuten-Maxima von `P_PV` über den lokalen Kalendertag mit der beobachteten Spitze. Zeitfenster ohne Messpunkte bleiben als Lücken sichtbar.
-- Regler **vor** oder **drücken** wechselt zur nächsten Ansicht. Regler **zurück** wechselt zur vorigen Ansicht. **Menü** öffnet die Tagesdaten, **Zurück** die Hauptseite. Nach 60 Sekunden ohne Eingabe kehrt die Anzeige standardmäßig zur Hauptseite zurück.
+- Regler **vor** oder **drücken** wechselt zur nächsten Ansicht. Regler **zurück** wechselt zur vorigen Ansicht. **Menü** öffnet die Tagesdaten und führt einen Vollrefresh aus, auch wenn die Tagesdaten bereits angezeigt werden. **Exit** öffnet die Hauptseite und fragt beide Datenquellen vorzeitig ab. Der Fronius-Mindestabstand gilt auch dabei. Nach 60 Sekunden ohne Eingabe kehrt die Anzeige standardmäßig zur Hauptseite zurück.
 - Ab rund 1.000 W wechselt die Darstellung automatisch auf kW. `0 W` ist ein gültiger Messwert und `--` bedeutet fehlende Daten. In Netz- und Batteriefeldern erscheint die Richtung erst oberhalb der Toleranz. Eine bestehende Richtung endet bei 60 % der Schwelle oder beim Vorzeichenwechsel.
-- `~` markiert angenäherte Tageswerte. `*` markiert Teilwerte aufgrund unvollständiger Abdeckung oder noch ausstehender Messungen. `Stand` zeigt die letzte erfolgreiche PowerFlow-Abfrage minutengenau. Bei Verbindungsverlust bleiben die letzten Werte sichtbar, zusammen mit `Daten alt` und dem betroffenen Verbindungsstatus. Für eine erfolgreiche, aber unvollständige Antwort zeigt das Display fehlende Felder als `--`. `Zeit lokal` bedeutet, dass die Uhr aus der letzten bestätigten Synchronisation weiterläuft.
+- `~` markiert angenäherte Tageswerte. `*` markiert Teilwerte aufgrund unvollständiger Abdeckung oder noch ausstehender Messungen. Bei Verbindungsverlust bleiben die letzten Werte mit dem Hinweis `Daten alt` und der Uhrzeit des letzten erfolgreichen PowerFlow-Abrufs sichtbar. Fehlende Messwerte werden mit `--` angezeigt. `Zeit lokal` bedeutet, dass die Uhr aus der letzten bestätigten Synchronisation weiterläuft.
 
 ## Datenquellen und Vorzeichen
 
-Die Firmware benötigt zwei lokale HTTP-GET-Endpunkte. PowerFlow läuft nach Möglichkeit alle fünf Sekunden. Der Systemabruf des Smart Meters liefert alle 30 Sekunden die Zählerstände. Zwischen allen Aufrufen liegen mindestens vier Sekunden. Deshalb kann ein Meter-Abruf einen PowerFlow-Zyklus verlängern. Bei einem Fehler wird der betreffende Endpunkt separat erneut versucht. Die Firmware prüft HTTP-Status, Antwortgröße, JSON, `Head.Status.Code`, Datentypen und Wertebereiche. [Fronius Solar API V1, §2.6, §4.8 und §4.11](https://github.com/michaelradhuber/Fronius_Solar_Display/blob/c21cea6d2e9eb7f25c6444dd53fecd17f6d0dcf3/docs/solar_api.pdf)
+Die Firmware fragt PowerFlow und den Smart Meter standardmäßig alle fünf Minuten über zwei lokale HTTP-GET-Endpunkte ab. Zwischen Aufrufen liegen mindestens vier Sekunden. **Exit** zieht den nächsten Abruf vor. Bei einem Fehler wird der betreffende Endpunkt separat erneut versucht. Die Firmware prüft HTTP-Status, Antwortgröße, JSON, `Head.Status.Code`, Datentypen und Wertebereiche. [Fronius Solar API V1, §2.6, §4.8 und §4.11](https://github.com/michaelradhuber/Fronius_Solar_Display/blob/c21cea6d2e9eb7f25c6444dd53fecd17f6d0dcf3/docs/solar_api.pdf)
 
 | Anzeige | Solar API V1 und Umrechnung |
 |---|---|
@@ -85,6 +85,7 @@ Die Firmware benötigt zwei lokale HTTP-GET-Endpunkte. PowerFlow läuft nach Mö
 | Hausverbrauch | `-Site.P_Load` für den Verbraucherbetrieb. Ein deutlich positives `P_Load` steht laut Fronius für eine Erzeugung im Lastzweig und eignet sich nicht als Hausverbrauch. |
 | Netzbezug / Einspeisung | `Site.P_Grid` bei `Site.Meter_Location = "grid"`. Positiv ist Netzbezug, negativ Einspeisung. |
 | Batterieladung / Entladung | `Site.P_Akku`. Negativ ist Laden, positiv Entladen. `null` ist unbekannt. Die Einstellung für eine sicher batterielose Anlage erlaubt bei der Tagesrechnung die Annahme eines dauerhaft inaktiven Speichers. |
+| Batterieladestand | `Body.Data.Inverters.1.SOC` aus derselben PowerFlow-Antwort. Die Anzeige rundet auf ganze Prozent. Fehlende oder ungültige Werte und ein deaktivierter Speicher ergeben `-- %` bei konfiguriertem Speicher. |
 | Notstrom | `Site.BackupMode`. Nur ein aktuelles, boolesches `true` zeigt den aktiven Notstrombetrieb. |
 | Smart-Meter-Zähler | `GetMeterRealtimeData.cgi?Scope=System` → `Body.Data.<Id>`. Auswahl über `Details.Serial`, unabhängig von `<Id>`. `Enable = 0`, `Visible = 0` und ein stehen gebliebener `TimeStamp` werden berücksichtigt. |
 | Netzenergie | `EnergyReal_WAC_Plus_Absolute` ist Bezug, `EnergyReal_WAC_Minus_Absolute` Einspeisung, jeweils in Wh. Nur am bestätigten Netzübergabepunkt sind `EnergyReal_WAC_Sum_Consumed` / `EnergyReal_WAC_Sum_Produced` gültige Ersatzfelder. |
@@ -106,15 +107,15 @@ Gezählt wird vom Beginn des lokalen Wiener Kalendertags bis zur letzten gültig
 
 Am Tageswechsel werden bei zwei Zählerständen nahe Mitternacht nur die zeitanteiligen Differenzen dem neuen Tag zugerechnet und mit `~` gekennzeichnet. Bei einer größeren Lücke über die Tagesgrenze oder beim ersten Start mitten am Tag dient die erste gültige Messung als neuer Referenzstand. Danach ist nur der beobachtete Teil des Tages verfügbar. Ein einzelner unplausibler Sprung wird zunächst verworfen. Bestätigt ein Folgewert den Wechsel auf einen neuen Zählerstand, werden weitere Differenzen ab dort gezählt und der Tag bleibt als `*` gekennzeichnet.
 
-Leistungen werden nur zwischen gültigen zeitnahen Stichproben integriert. Bei einem Fehler oder einer zu großen Lücke wird keine Energie für die Lücke erfunden. Der GEN24 stellt das dokumentierte lokale Archiv `GetArchiveData.cgi` nicht bereit. Verlorene Leistungsstichproben lassen sich daher rückwirkend nicht aus dem Wechselrichter laden. Smart-Meter-Zähler können fehlende Netzenergie innerhalb desselben Tages wiederherstellen. [Fronius Solar API V1, §4.1.5, §4.8.6, §4.11.5 und §5.1.1](https://github.com/michaelradhuber/Fronius_Solar_Display/blob/c21cea6d2e9eb7f25c6444dd53fecd17f6d0dcf3/docs/solar_api.pdf)
+Leistungen werden nur zwischen gültigen zeitnahen Stichproben integriert. Beim Fünf-Minuten-Takt beruhen diese Tageswerte und der PV-Verlauf auf entsprechend gröberen Stichproben. Bei einem Fehler oder einer größeren Lücke bleibt die Bilanz ein Teilwert. Der GEN24 stellt das dokumentierte lokale Archiv `GetArchiveData.cgi` nicht bereit. Smart-Meter-Zähler können fehlende Netzenergie innerhalb desselben Tages wiederherstellen. [Fronius Solar API V1, §4.1.5, §4.8.6, §4.11.5 und §5.1.1](https://github.com/michaelradhuber/Fronius_Solar_Display/blob/c21cea6d2e9eb7f25c6444dd53fecd17f6d0dcf3/docs/solar_api.pdf)
 
 Der ESP32 sichert nur geänderte Datensätze, normalerweise alle fünf Minuten und zusätzlich beim Tageswechsel. Zwei wechselnde NVS-Datensätze mit Prüfsumme, Formatversion und fortlaufender Nummer ermöglichen die Wiederaufnahme nach einem unterbrochenen Schreibvorgang. Gesichert werden Referenzstände, Summen, Qualitätsmerkmale, Spitzenwert und Diagrammdaten. Bei einem Stromausfall können bis zum Speicherintervall an integrierten Werten und Kurvenpunkten verloren gehen. Echte Zählerdifferenzen seit dem letzten gültigen Speicherstand werden nachgeholt, sofern sie demselben Tag zugeordnet werden können.
 
 ## Uhrzeit, E-Paper und Dauerbetrieb
 
 - Beim Kaltstart bleiben die Tageswerte bis zur ersten plausiblen SNTP-Zeit ausgesetzt. Die letzte gesicherte Messzeit setzt eine Untergrenze. Nach einer Synchronisation läuft die Dashboard-Uhr monoton weiter, auch wenn SNTP ausfällt. Ein größerer Zeitsprung sowie ein weiter Sprung vom gesicherten Stand beim Kaltstart müssen durch eine zweite konsistente Antwort bestätigt werden. Mit einem lokalen NTP-Server im LAN kann die Anlage nach einem Stromausfall auch ohne Internet den Tag korrekt bestimmen.
-- E-Paper-Aktualisierung und Solar-API-Abfrage sind getrennt. Das Display lässt unveränderte Pixelbilder stehen. Bei Teilrefresh werden nur die geänderten Zeilenbänder in die jeweiligen Controller geschrieben. Die SSD1683-Wellenform wirkt technisch auf das ganze Panel. Ein Vollrefresh nach fünf Minuten und standardmäßig beim Seitenwechsel reduziert Ghosting.
-- Elecrow nennt 0–50 °C als Betriebsbereich für das Panel. Ein Teilrefresh alle fünf Sekunden ist hier ein konfigurierbarer Startwert in Anlehnung an die Herstellerbeispiele und die gemessene Teilrefresh-Dauer. Die Lesbarkeit und das Ghosting sind am eigenen Panel zu prüfen, besonders am Rand des Temperaturbereichs. Bei deaktiviertem Teilrefresh werden reine Datenänderungen höchstens alle 30 Sekunden voll aktualisiert.
+- E-Paper-Aktualisierung und Solar-API-Abfrage sind getrennt. Neue Messwerte erscheinen nach dem Abruf. Bei Teilrefresh werden nur geänderte Zeilenbänder in die jeweiligen Controller geschrieben. Die SSD1683-Wellenform wirkt technisch auf das ganze Panel. Ein Vollrefresh erfolgt beim Start, per Menü-Taste und standardmäßig 30 Minuten nach dem letzten Vollrefresh. Beim Seitenwechsel über den Regler und bei neuen Daten verwendet die Firmware in der Grundeinstellung Teilrefresh.
+- Elecrow nennt 0–50 °C als Betriebsbereich für das Panel. Die Lesbarkeit und das Ghosting sind am eigenen Panel zu prüfen, besonders am Rand des Temperaturbereichs. Bei deaktiviertem Teilrefresh liegt zwischen Vollupdates durch reine Datenänderungen ein Mindestabstand von 30 Sekunden.
 - Bedienung, HTTP-Abfragen und Display laufen getrennt. Der Regler hat zeitbasierte Entprellung. Der ESP32 bleibt im Betrieb. Bei ausbleibendem BUSY-Signal wird der Panel-Treiber erneut initialisiert. Ein Task-Watchdog überwacht Hauptschleife, Netzwerktask und Displaytask.
 
 ## Konfiguration
@@ -128,19 +129,21 @@ Der ESP32 sichert nur geänderte Datensätze, normalerweise alle fünf Minuten u
 | `UseInverterTotalForPv`, `GridPowerFallback` | `false` und `true`. AC-Tageszähler als alternative Anzeige und Integration von `P_Grid` bis zum ersten bestätigten Zählerdelta. |
 | `MaxPvW`, `MaxHouseW`, `MaxGridW`, `MaxBatteryW` | 20.000 / 60.000 / 55.000 / 16.000 W als Plausibilitätsgrenzen, bei Bedarf an die Anlage anpassen |
 | `DirectionDeadbandW` | 10 W, wirkt auf Richtungspfeile ohne die Energieintegration zu ändern |
-| `FlowPollMs`, `MeterPollMs`, `SolarApiMinSpacingMs` | 5.000 / 30.000 / 4.000 ms. Fronius-Aufrufabstand beibehalten. |
+| `DataRefreshMs`, `SolarApiMinSpacingMs` | 300.000 / 4.000 ms. Der erste Wert steuert im Normalbetrieb den automatischen Abruf von PowerFlow und Smart Meter. |
 | `WifiRetryMs`, `ApiRetryMs`, `ApiTimeoutMs` | 10.000 / 10.000 / 3.000 ms für Wiederverbindung, API-Wiederholung und HTTP-Verbindungs- bzw. Lesegrenze |
-| `StaleMs`, `IntegrationGapMs` | 20.000 / 20.000 ms. Altersgrenze für PowerFlow und größte zulässige Zeitlücke zwischen zwei Leistungsstichproben. Meter-Altersgrenze ist `MeterPollMs + StaleMs`. |
-| `MeterBoundaryMs`, `PvCounterBoundaryMs`, `PvCounterReportLagMs` | 90.000 / 600.000 / 300.000 ms. Mitternachtsfenster für Zähler und erwartete Meldeverzögerung von `E_Total`. |
+| `StaleMs`, `FlowMaxAgeMs`, `MeterMaxAgeMs`, `IntegrationGapMs` | 20.000 ms Zuschlag auf das Abfrageintervall für Datenalter und Leistungsintegration. Im Normalbetrieb ergibt das standardmäßig 320.000 ms. |
+| `MeterBoundaryMs`, `PvCounterBoundaryMs`, `PvCounterReportLagMs` | Standardmäßig 320.000 / 600.000 / 300.000 ms. Mitternachtsfenster für Zähler und erwartete Meldeverzögerung von `E_Total`. |
 | `SaveIntervalMs` | 300.000 ms, frühester Speicherpunkt nach Start nach 15 s und zusätzlich beim Tageswechsel |
 | `TimeZoneName`, `PosixTz` | `Europe/Vienna` und `CET-1CEST,M3.5.0/2,M10.5.0/3`. Die POSIX-Regel steuert die Berechnung. |
 | `DASH_NTP_PRIMARY`, `DASH_NTP_FALLBACK` | `pool.ntp.org` und leer. Für LAN-Betrieb die Adresse des lokalen NTP-Servers als Primärserver eintragen. |
 | `NtpResyncMs`, `NtpConfirmMs`, `NtpColdAdvanceMs`, `ClockJumpToleranceMs` | Stündliche Synchronisation. Bestätigungsabfrage nach 60 s bei einem größeren Sprung als 5 s oder nach mehr als 36 h Abstand zum gespeicherten Stand beim Kaltstart. |
 | `DisplayRotation` | `2` für 180° gedrehtes Querformat. `0` ist die ursprüngliche Querformatausrichtung, `1` und `3` sind Hochformat. |
-| `DisplayPollMs`, `FullRefreshMs`, `PartialRefresh`, `FullRefreshOnPageChange`, `FullOnlyMinMs` | 5.000 / 300.000 ms, `true`, `true` und 30.000 ms als Mindestintervall für Datenaktualisierung ohne Teilrefresh |
+| `FullRefreshMs`, `PartialRefresh`, `FullRefreshOnPageChange` | 1.800.000 ms, `true` und `false`. Der erste Wert steuert den regelmäßigen Vollrefresh. |
+| `DisplayPollMs`, `FullOnlyMinMs` | 5.000 ms für die Prüfung lokaler Anzeigeänderungen und 30.000 ms Mindestintervall für reine Datenaktualisierungen bei deaktiviertem Teilrefresh |
 | `AutoReturn`, `AutoReturnMs`, `DialDebounceMs` | `true`, 60.000 ms und 12 ms |
 | `Debug`, `WatchdogSeconds` | `true` bei 115200 Baud und 35 s Task-Watchdog |
 | `DASHBOARD_SIMULATION`, `SimStageMs` | Aus im Ziel `crowpanel`, an im Ziel `simulation`. Ein Szenario dauert 30 s. |
+| `SimFlowPollMs`, `SimMeterPollMs` | 5.000 / 30.000 ms für die schnelleren Simulationsszenarien |
 | `DASH_OTA_ENABLED`, `DASH_OTA_PASSWORD`, `OtaHostname` | `0`, leer und `fronius-dashboard`. Beim Aktivieren ist ein eigenes Passwort mit mindestens 16 Zeichen Pflicht. |
 
 Regelmäßig geänderte Werte und Grenzwerte stehen in [Settings.hpp](include/Settings.hpp). Persönliche Zugangsdaten und lokale Host-Adressen werden über [LocalSettings.example.hpp](include/LocalSettings.example.hpp) eingerichtet. Wenn IP, Port, Meter-Seriennummer, Zeitzone oder Bilanzmodus geändert werden, wird ein eigener Datensatz begonnen, damit Zählerstände verschiedener Konfigurationen nicht miteinander verrechnet werden.
@@ -178,12 +181,12 @@ Das Skript fragt das Passwort verdeckt ab und verwendet Arduino `espota.py` ohne
 | Anzeige oder Verhalten | Prüfung |
 |---|---|
 | `WLAN Setup` | `LocalSettings.hpp` anlegen und Firmware erneut bauen |
-| WLAN `Getrennt` | SSID, Passwort, 2,4 GHz und WLAN-Empfang prüfen |
-| Solar API `HTTP-Fehler` | Lokale IP, TCP-Port, VLAN/Gastnetz und aktivierte Solar API prüfen. HTTP 404 kann auf eine deaktivierte API hindeuten. |
-| Smart Meter `Fehlt` / `Messpunkt?` | Seriennummer, richtige Einbauposition, Verkabelung und GEN24-Smart-Meter-Konfiguration prüfen |
-| Smart Meter `Alt` | Zählerkommunikation und `Visible`/`TimeStamp` in der Systemantwort prüfen |
+| `WLAN getrennt` | SSID, Passwort, 2,4 GHz und WLAN-Empfang prüfen |
+| `API HTTP-Fehler` | Lokale IP, TCP-Port, VLAN/Gastnetz und aktivierte Solar API prüfen. HTTP 404 kann auf eine deaktivierte API hindeuten. |
+| `Meter fehlt` / `Meter Messpunkt?` | Seriennummer, richtige Einbauposition, Verkabelung und GEN24-Smart-Meter-Konfiguration prüfen |
+| `Meter alt` | Zählerkommunikation und `Visible`/`TimeStamp` in der Systemantwort prüfen |
 | `Zeit fehlt` | NTP im LAN oder Internet prüfen. Bei einem LAN-Server muss UDP 123 erreichbar sein. |
-| NVS `Fehler` | Monitor auf die betroffene Operation prüfen. Ein Löschen des Flashs verwirft gespeicherte Tagesdaten. |
+| `NVS-Fehler` | Monitor auf die betroffene Operation prüfen. Ein Löschen des Flashs verwirft gespeicherte Tagesdaten. |
 | Schatten oder Streifen | Ausrichtung, tatsächliche Displayrevision und Temperatur prüfen. Bei Ghosting Teilrefresh testweise abschalten oder den Vollrefresh häufiger ausführen. |
 | Werte `--`, `~` oder `*` | Solar API und Speicherstatus prüfen. Fehlende Sensorwerte, ein später Start, eine größere Lücke oder ein Zählerreset können eine Teilbilanz ergeben. |
 

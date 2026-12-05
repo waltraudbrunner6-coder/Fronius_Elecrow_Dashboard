@@ -88,13 +88,20 @@ DataStatus parseFlow(const char* body, size_t length, FlowData& data) {
     data = {};
     JsonDocument filter;
     filter["Head"]["Status"]["Code"] = true;
-    auto siteFilter = filter["Body"]["Data"]["Site"].to<JsonObject>();
+    auto dataFilter = filter["Body"]["Data"].to<JsonObject>();
+    auto siteFilter = dataFilter["Site"].to<JsonObject>();
     for (const auto* key : {"P_PV", "P_Load", "P_Grid", "P_Akku", "E_Total",
                              "BackupMode", "Meter_Location"}) {
         siteFilter[key] = true;
     }
+    if constexpr (cfg::BatteryInstalled) {
+        auto inverterFilter = dataFilter["Inverters"]["1"].to<JsonObject>();
+        inverterFilter["SOC"] = true;
+        inverterFilter["Battery_Mode"] = true;
+    }
     JsonDocument doc;
-    const auto site = readEnvelope(body, length, doc, filter)["Site"].as<JsonObjectConst>();
+    const auto measurements = readEnvelope(body, length, doc, filter);
+    const auto site = measurements["Site"].as<JsonObjectConst>();
     if (site.isNull()) return DataStatus::Invalid;
 
     data.pv = nonnegative(site["P_PV"], cfg::MaxPvW);
@@ -105,9 +112,16 @@ DataStatus parseFlow(const char* body, size_t length, FlowData& data) {
     data.battery = number(site["P_Akku"], -cfg::MaxBatteryW, cfg::MaxBatteryW);
     data.inverterTotal = number(site["E_Total"], 0, MaxCounterWh);
     if (site["BackupMode"].is<bool>()) data.backup = Reading::of(site["BackupMode"].as<bool>());
+    if constexpr (cfg::BatteryInstalled) {
+        // GEN24 uses device ID 1. Older firmware can report SOC 0 with no battery attached.
+        const auto inverter = measurements["Inverters"]["1"].as<JsonObjectConst>();
+        if (!textEquals(inverter["Battery_Mode"], "disabled")) {
+            data.batterySoc = number(inverter["SOC"], 0, 100);
+        }
+    }
 
     const bool anyLive = data.pv.valid || data.house.valid || data.grid.valid ||
-                         data.battery.valid || data.backup.valid;
+                         data.battery.valid || data.backup.valid || data.batterySoc.valid;
     if (!anyLive && !(cfg::UseInverterTotalForPv && data.inverterTotal.valid)) {
         return DataStatus::Invalid;
     }
