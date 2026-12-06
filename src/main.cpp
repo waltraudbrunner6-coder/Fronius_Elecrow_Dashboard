@@ -25,6 +25,7 @@ uint64_t lastButtonAt{};
 uint64_t nextSaveAt{};
 uint64_t nextViewAt{};
 int32_t activeDay{};
+bool refreshFeedbackPending{};
 
 struct Contact {
     int pin;
@@ -89,10 +90,9 @@ bool readDial(uint64_t now) {
                                      cfg::DialDebounceMs)) continue;
         lastButtonAt = now;
         if (contact.pin == cfg::pin::Menu) {
-            view.page = Page::Daily;
             ++view.fullRefreshRevision;
-            switched = true;
         } else if (contact.pin == cfg::pin::Exit) {
+            refreshFeedbackPending = before == Page::Live;
             requestNetworkRefresh();
             view.page = Page::Live;
             switched = true;
@@ -179,6 +179,10 @@ void loop() {
     while (xQueueReceive(networkEvents, &event, 0) == pdTRUE) {
         processNetwork(event);
         ++view.networkRevision;
+        if (event.manualRefresh) {
+            if (refreshFeedbackPending && view.page == Page::Live) ++view.fastRefreshRevision;
+            refreshFeedbackPending = false;
+        }
         changed = true;
     }
     dashboardClock.update(view.wifi == DataStatus::Ok, monotonicMs());

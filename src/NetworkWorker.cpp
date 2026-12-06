@@ -152,10 +152,15 @@ void runNetwork(void*) {
     uint64_t retryAt = 0;
     bool startedWifi = false;
     bool otaStarted = false;
+    bool manualRefreshPending = false;
 
     for (;;) {
         esp_task_wdt_reset();
-        if (ulTaskNotifyTake(pdTRUE, 0)) schedule.requestRefresh();
+        if (ulTaskNotifyTake(pdTRUE, 0)) {
+            schedule.requestRefresh();
+            manualRefreshPending = true;
+            logMessage("[Solar API] Manueller Abruf angefordert\n");
+        }
         const auto now = monotonicMs();
         const bool wifi = cfg::Simulation ? simulatedWifi(worker.simulationOffsetMs + now)
                                           : wifiConfigured && WiFi.status() == WL_CONNECTED;
@@ -193,6 +198,8 @@ void runNetwork(void*) {
                     schedule.started(endpoint, started);
                     NetworkEvent event;
                     poll(endpoint, address, started, freshness, event);
+                    event.manualRefresh = manualRefreshPending;
+                    manualRefreshPending = false;
                     schedule.finished(endpoint, usable(event.status), event.atMs);
                     publish(event);
                 }

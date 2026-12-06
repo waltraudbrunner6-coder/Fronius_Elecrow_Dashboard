@@ -13,6 +13,7 @@ struct DashboardView {
     int64_t lastFlowUtcMs{};
     uint32_t networkRevision{};
     uint32_t fullRefreshRevision{};  // Persists across overwrites of the display queue.
+    uint32_t fastRefreshRevision{};
     DataStatus wifi{DataStatus::Waiting};
     DataStatus api{DataStatus::Waiting};
     DataStatus smartMeter{DataStatus::Waiting};

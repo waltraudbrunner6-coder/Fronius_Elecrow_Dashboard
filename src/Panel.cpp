@@ -14,6 +14,7 @@ constexpr int RightOffset = Panel::RowBytes - HalfBytes;
 constexpr uint8_t LeftAddress = 0x80;
 constexpr uint8_t CurrentRam = 0x24;
 constexpr uint8_t PreviousRam = 0x26;
+constexpr uint32_t WaveformLoadTimeoutMs = 1000;
 constexpr uint32_t BusyTimeoutMs = 10000;
 constexpr uint32_t SpiSpeed = 4000000;
 
@@ -76,6 +77,19 @@ bool Panel::resetController() {
     return true;
 }
 
+bool Panel::loadFastWaveform() {
+    // Elecrow's 5.79_Global_refresh demo selects the fast OTP waveform via the temperature register.
+    const auto load = [](uint8_t sequence) {
+        send(0x22, {sequence});
+        send(0x20);
+        delay(10);  // These short LUT operations can finish before the display BUSY poll sees them.
+        return idle(WaveformLoadTimeoutMs);
+    };
+    if (!load(0xb1)) return false;
+    send(0x1a, {0x64, 0x00});
+    return load(0x91);
+}
+
 void Panel::writeRows(bool left, uint8_t command, Rows rows, const uint8_t* frame) {
     if (!rows.changed()) return;
     const uint8_t target = left ? LeftAddress : 0;
@@ -117,15 +131,19 @@ bool Panel::activate(uint8_t sequence) {
     return idle(BusyTimeoutMs);
 }
 
-bool Panel::full(const uint8_t* frame) {
+bool Panel::full(const uint8_t* frame, FullMode mode) {
     if (!resetController()) return false;
+    const bool fast = mode == FullMode::Fast;
+    if (fast && !loadFastWaveform()) return false;
+
     constexpr Rows all{0, Height};
     for (const bool left : {true, false}) {
         writeRows(left, PreviousRam, all, nullptr);  // Zero red plane for the panel's OTP full waveform.
         writeRows(left, CurrentRam, all, frame);
     }
-    send(0x3c, {0x01});
-    if (!activate(0xf7)) return false;
+    if (fast) send(0x21, {0x40, 0x10});  // Bypass red as zero and cascade both controllers.
+    send(0x3c, {static_cast<uint8_t>(fast ? 0x03 : 0x01)});
+    if (!activate(fast ? 0xc7 : 0xf7)) return false;
     for (const bool left : {true, false}) {
         writeRows(left, PreviousRam, all, frame);
         writeRows(left, CurrentRam, all, frame);

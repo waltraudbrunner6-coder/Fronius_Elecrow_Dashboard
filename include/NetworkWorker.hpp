@@ -12,6 +12,7 @@ struct NetworkEvent {
     uint64_t atMs{};
     FlowData flow{};
     MeterData meter{};
+    bool manualRefresh{};  // First response to a pending manual refresh request.
 };
 
 bool startNetworkWorker(QueueHandle_t events, uint64_t simulationOffsetMs);

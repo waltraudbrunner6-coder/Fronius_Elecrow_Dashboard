@@ -12,7 +12,7 @@
 
 namespace {
 constexpr uint32_t RetryMs = 10000;
-constexpr uint32_t PageChangeSpacingMs = 1500;
+constexpr uint32_t RefreshSpacingMs = 1500;
 uint8_t previous[Panel::FrameBytes];
 
 void runDisplay(void* argument) {
@@ -37,6 +37,7 @@ void runDisplay(void* argument) {
     uint64_t retryAt = 0;
     uint32_t checkedRevision = 0;
     uint32_t completedFullRefreshRevision = 0;
+    uint32_t completedFastRefreshRevision = 0;
 
     for (;;) {
         esp_task_wdt_reset();
@@ -45,26 +46,31 @@ void runDisplay(void* argument) {
         if (!available || now < retryAt) continue;
 
         const bool pageChanged = shown && view.page != previousPage;
+        const bool redrawPage = pageChanged || view.fastRefreshRevision != completedFastRefreshRevision;
         const bool forceFull = view.fullRefreshRevision != completedFullRefreshRevision ||
                                (shown && elapsedMs(now, lastFull) >= cfg::FullRefreshMs);
         const auto interval = cfg::PartialRefresh ? cfg::DisplayPollMs
                                                  : std::max(cfg::DisplayPollMs, cfg::FullOnlyMinMs);
-        const bool pageReady = pageChanged && elapsedMs(now, refreshedAt) >= PageChangeSpacingMs;
-        const auto minDataSpacing = cfg::PartialRefresh ? PageChangeSpacingMs : cfg::FullOnlyMinMs;
-        const bool dataReady = view.networkRevision != checkedRevision &&
-                               elapsedMs(now, refreshedAt) >= minDataSpacing;
-        if (shown && !pageReady && !dataReady && !forceFull && elapsedMs(now, checkedAt) < interval) continue;
+        const auto sinceRefresh = elapsedMs(now, refreshedAt);
+        const bool pageReady = redrawPage && sinceRefresh >= RefreshSpacingMs;
+        const auto minDataSpacing = cfg::PartialRefresh ? RefreshSpacingMs : cfg::FullOnlyMinMs;
+        const bool dataReady = view.networkRevision != checkedRevision && sinceRefresh >= minDataSpacing;
+        if (shown && !forceFull) {
+            if (redrawPage && !pageReady) continue;
+            if (!pageReady && !dataReady && elapsedMs(now, checkedAt) < interval) continue;
+        }
 
         checkedAt = now;
         checkedRevision = view.networkRevision;
         renderDashboard(canvas, view);
-        const bool full = !shown || !cfg::PartialRefresh || forceFull ||
-                          (pageChanged && cfg::FullRefreshOnPageChange);
+        const bool full = !shown || !cfg::PartialRefresh || forceFull || redrawPage;
+        const bool fast = cfg::FastFullRefresh && shown && !forceFull && redrawPage;
+        const auto mode = fast ? Panel::FullMode::Fast : Panel::FullMode::Regular;
         const auto* frame = canvas.getBuffer();
-        if (shown && !forceFull && memcmp(frame, previous, sizeof(previous)) == 0) continue;
+        if (shown && !forceFull && !redrawPage && memcmp(frame, previous, sizeof(previous)) == 0) continue;
 
         if (!initialized) initialized = panel.begin();
-        if (!initialized || !(full ? panel.full(frame) : panel.partial(frame, previous))) {
+        if (!initialized || !(full ? panel.full(frame, mode) : panel.partial(frame, previous))) {
             logMessage("[EPD] BUSY-Timeout, erneute Initialisierung in %u ms\n", RetryMs);
             initialized = shown = false;
             retryAt = monotonicMs() + RetryMs;
@@ -76,10 +82,12 @@ void runDisplay(void* argument) {
         previousPage = view.page;
         refreshedAt = now;
         if (full) {
-            lastFull = now;
+            if (!fast) lastFull = now;
             completedFullRefreshRevision = view.fullRefreshRevision;
+            completedFastRefreshRevision = view.fastRefreshRevision;
         }
-        logMessage("[EPD] %s, %llu ms\n", full ? "Vollrefresh" : "Teilrefresh",
+        const char* update = fast ? "Fast Full Refresh" : full ? "Vollrefresh" : "Teilrefresh";
+        logMessage("[EPD] %s, %llu ms\n", update,
                    static_cast<unsigned long long>(monotonicMs() - now));
     }
 }

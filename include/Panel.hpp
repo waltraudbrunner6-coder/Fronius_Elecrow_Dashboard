@@ -11,8 +11,10 @@ public:
     static constexpr int RowBytes = Width / 8;
     static constexpr size_t FrameBytes = RowBytes * Height;
 
+    enum class FullMode { Regular, Fast };
+
     bool begin();
-    bool full(const uint8_t* frame);
+    bool full(const uint8_t* frame, FullMode mode);
     bool partial(const uint8_t* frame, const uint8_t* previous);
 
 private:
@@ -24,6 +26,7 @@ private:
 
     static bool idle(uint32_t timeoutMs);
     static bool resetController();
+    static bool loadFastWaveform();
     static void send(uint8_t command, std::initializer_list<uint8_t> data = {});
     static void writeRows(bool left, uint8_t command, Rows rows, const uint8_t* frame);
     static Rows changedRows(bool left, const uint8_t* frame, const uint8_t* previous);
