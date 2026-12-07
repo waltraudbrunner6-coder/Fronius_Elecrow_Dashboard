@@ -17,6 +17,34 @@ constexpr uint8_t PreviousRam = 0x26;
 constexpr uint32_t WaveformLoadTimeoutMs = 1000;
 constexpr uint32_t BusyTimeoutMs = 10000;
 constexpr uint32_t SpiSpeed = 4000000;
+constexpr size_t LutBytes = 227;
+
+// Based on Tommy Othen's CrowPanel 5.79" measurements. See THIRD_PARTY_NOTICES.md.
+// Each LUT is six 7-byte groups. Only its first group runs, with two equally long phases.
+// Drive changing pixels towards their old colour first, then towards their new colour.
+alignas(uint32_t) constexpr auto BalancedPartialLut = [] {
+    constexpr size_t TableBytes = 42;
+    constexpr uint8_t FramesPerPhase = 25;
+    constexpr uint8_t Hold = 0x00;
+    constexpr uint8_t DriveBlack = 0x40;
+    constexpr uint8_t DriveWhite = 0x80;
+    // VCOM, white to white, white to black, black to white, black to black.
+    constexpr uint8_t phases[][2] = {{Hold, Hold}, {Hold, Hold}, {DriveWhite, DriveBlack},
+                                    {DriveBlack, DriveWhite}, {Hold, Hold}};
+
+    // Arduino-ESP32's SPI bulk write reads whole words. The pad byte is never sent.
+    std::array<uint8_t, LutBytes + 1> lut{};
+    for (size_t table = 0; table < std::size(phases); ++table) {
+        const auto group = table * TableBytes;
+        lut[group] = 1;      // Group repeat count.
+        lut[group + 1] = phases[table][0] | FramesPerPhase;
+        lut[group + 2] = phases[table][1] | FramesPerPhase;
+        lut[group + 5] = 1;  // A/B repeat count.
+        lut[group + 6] = 1;  // C/D repeat count, with both phases zero-length.
+    }
+    lut[224] = 0x02;  // 50 Hz.
+    return lut;
+}();
 
 void busStart(bool data) {
     SPI.beginTransaction(SPISettings(SpiSpeed, MSBFIRST, SPI_MODE0));
@@ -48,7 +76,7 @@ void Panel::send(uint8_t command, std::initializer_list<uint8_t> data) {
     busEnd();
     if (data.size()) {
         busStart(true);
-        SPI.writeBytes(data.begin(), data.size());
+        for (const auto byte : data) SPI.write(byte);
         busEnd();
     }
 }
@@ -90,6 +118,17 @@ bool Panel::loadFastWaveform() {
     return load(0x91);
 }
 
+void Panel::loadBalancedPartialWaveform() {
+    send(0x32);
+    busStart(true);
+    SPI.writeBytes(BalancedPartialLut.data(), LutBytes);
+    busEnd();
+    send(0x3f, {0x22});  // Discharge the panel after the last phase.
+    send(0x03, {0x17});  // Gate voltage.
+    send(0x04, {0x41, 0xa8, 0x32});  // Source voltages, VSH1 = +15 V and VSL = -15 V.
+    send(0x2c, {0x30});  // VCOM.
+}
+
 void Panel::writeRows(bool left, uint8_t command, Rows rows, const uint8_t* frame) {
     if (!rows.changed()) return;
     const uint8_t target = left ? LeftAddress : 0;
@@ -106,7 +145,7 @@ void Panel::writeRows(bool left, uint8_t command, Rows rows, const uint8_t* fram
     // Each SSD1683 exposes 396 columns of its 400. The seam byte (49) is
     // written to both chips: each chip uses the visible nibble on its side.
     constexpr int BatchRows = 8;
-    std::array<uint8_t, BatchRows * HalfBytes> bytes{};
+    alignas(uint32_t) std::array<uint8_t, BatchRows * HalfBytes> bytes{};
     const int offset = left ? 0 : RightOffset;
     busStart(true);
     int buffered = 0;
@@ -173,7 +212,9 @@ bool Panel::partial(const uint8_t* frame, const uint8_t* previous) {
     writeRows(false, CurrentRam, right, frame);
     send(0x3c, {0x80});
     send(0x21, {0x00, 0x10});  // Compare both RAM planes, cascade both controllers.
-    if (!activate(0xff)) return false;
+    if constexpr (cfg::BalancedPartialRefresh) loadBalancedPartialWaveform();
+    const uint8_t sequence = cfg::BalancedPartialRefresh ? 0xcf : 0xff;  // Loaded LUT or controller OTP.
+    if (!activate(sequence)) return false;
 
     // The waveform may switch the RAM banks. Seed both with the shown pixels.
     writeRows(true, PreviousRam, left, frame);
