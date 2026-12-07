@@ -26,9 +26,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~
 
-## Ziffern der Anzeige
+## Schrift der Anzeige
 
-Die monochromen Ziffern in `src/DisplayDigits.hpp` wurden aus Nunito ExtraBold gerastert. [Quellfont](https://github.com/google/fonts/blob/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/nunito/Nunito%5Bwght%5D.ttf)
+Die monochromen Schriften in `src/DisplayFonts.hpp` wurden aus Nunito SemiBold, Bold und ExtraBold gerastert. [Quellfont](https://github.com/google/fonts/blob/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl/nunito/Nunito%5Bwght%5D.ttf)
 
 ~~~text
 Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)

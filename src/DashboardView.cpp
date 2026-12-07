@@ -1,13 +1,7 @@
 #include "DashboardView.hpp"
 
-#include "DisplayDigits.hpp"
+#include "DisplayFonts.hpp"
 #include "Settings.hpp"
-
-#include <Fonts/FreeSans9pt7b.h>
-#include <Fonts/FreeSans12pt7b.h>
-#include <Fonts/FreeSansBold9pt7b.h>
-#include <Fonts/FreeSansBold12pt7b.h>
-#include <Fonts/FreeSansBold18pt7b.h>
 
 #include <algorithm>
 #include <array>
@@ -44,14 +38,14 @@ struct Area {
 
 using Font = const GFXfont*;
 
-constexpr Font Heading = &FreeSansBold18pt7b;
-constexpr Font Body = &FreeSans12pt7b;
-constexpr Font Small = &FreeSans9pt7b;
-constexpr Font SmallBold = &FreeSansBold9pt7b;
+constexpr Font Heading = &DisplayTitle;
+constexpr Font Body = &DisplayBody;
+constexpr Font Small = &DisplayLabel;
+constexpr Font SmallBold = &DisplayLabelBold;
 constexpr Font LiveNumber = &DisplayDigits70;
 constexpr Font CompactNumber = &DisplayDigits58;
 constexpr Font DailyNumber = &DisplayDigits47;
-constexpr Font QualityMark = &FreeSansBold18pt7b;
+constexpr Font QualityMark = &DisplayTitle;
 
 struct TextBounds {
     int x;
@@ -84,7 +78,7 @@ void textCenter(Adafruit_GFX& gfx, const char* text, int center, int baseline, F
 
 void heading(Adafruit_GFX& gfx, const Layout& layout, const char* title) {
     const auto width = gfx.width() - 2 * layout.margin;
-    const auto font = textBounds(gfx, title, Heading).width <= width ? Heading : &FreeSansBold12pt7b;
+    const auto font = textBounds(gfx, title, Heading).width <= width ? Heading : Body;
     textAt(gfx, title, layout.margin, layout.titleBaseline, font);
     gfx.drawFastHLine(layout.margin, layout.headerRule, width, Black);
 }
@@ -193,44 +187,56 @@ void valueAt(Adafruit_GFX& gfx, const Value& value, int x, int baseline, int wid
 
 enum class Icon { Sun, House, Grid, Battery };
 
+void symbolStroke(Adafruit_GFX& gfx, int x1, int y1, int x2, int y2) {
+    gfx.drawLine(x1, y1, x2, y2, Black);
+    const bool mostlyHorizontal = std::abs(x2 - x1) >= std::abs(y2 - y1);
+    const int offsetX = mostlyHorizontal ? 0 : 1;
+    const int offsetY = mostlyHorizontal ? 1 : 0;
+    gfx.drawLine(x1 + offsetX, y1 + offsetY, x2 + offsetX, y2 + offsetY, Black);
+}
+
 void icon(Adafruit_GFX& gfx, Icon kind, int x, int y) {
     switch (kind) {
         case Icon::Sun:
-            gfx.drawCircle(x + 11, y + 11, 5, Black);
+            gfx.fillCircle(x + 11, y + 11, 6, Black);
+            gfx.fillCircle(x + 11, y + 11, 4, White);
             for (const int dx : {-1, 0, 1}) {
                 for (const int dy : {-1, 0, 1}) {
-                    if (dx || dy) gfx.drawLine(x + 11 + 8 * dx, y + 11 + 8 * dy,
-                                               x + 11 + 11 * dx, y + 11 + 11 * dy, Black);
+                    if (dx || dy) symbolStroke(gfx, x + 11 + 8 * dx, y + 11 + 8 * dy,
+                                               x + 11 + 10 * dx, y + 11 + 10 * dy);
                 }
             }
             break;
         case Icon::House:
-            gfx.drawLine(x + 1, y + 10, x + 11, y + 1, Black);
-            gfx.drawLine(x + 11, y + 1, x + 22, y + 10, Black);
-            gfx.drawRect(x + 4, y + 9, 15, 13, Black);
-            gfx.fillRect(x + 9, y + 15, 5, 7, Black);
+            symbolStroke(gfx, x + 1, y + 10, x + 11, y + 1);
+            symbolStroke(gfx, x + 11, y + 1, x + 21, y + 10);
+            gfx.fillRoundRect(x + 4, y + 9, 15, 13, 3, Black);
+            gfx.fillRoundRect(x + 6, y + 11, 11, 9, 1, White);
+            gfx.fillRoundRect(x + 9, y + 15, 5, 7, 1, Black);
             break;
         case Icon::Grid:
-            gfx.drawLine(x + 3, y + 22, x + 11, y + 1, Black);
-            gfx.drawLine(x + 19, y + 22, x + 11, y + 1, Black);
-            gfx.drawFastHLine(x + 4, y + 8, 15, Black);
-            gfx.drawFastHLine(x + 1, y + 14, 21, Black);
-            gfx.drawFastHLine(x + 6, y + 18, 11, Black);
+            symbolStroke(gfx, x + 3, y + 21, x + 11, y + 1);
+            symbolStroke(gfx, x + 19, y + 21, x + 11, y + 1);
+            gfx.fillRoundRect(x + 4, y + 7, 15, 2, 1, Black);
+            gfx.fillRoundRect(x + 1, y + 13, 21, 2, 1, Black);
+            gfx.fillRoundRect(x + 6, y + 18, 11, 2, 1, Black);
             break;
         case Icon::Battery:
-            gfx.drawRoundRect(x, y + 4, 20, 15, 2, Black);
-            gfx.fillRect(x + 20, y + 8, 3, 7, Black);
-            gfx.fillRect(x + 4, y + 8, 5, 7, Black);
-            gfx.fillRect(x + 11, y + 8, 5, 7, Black);
+            gfx.fillRoundRect(x, y + 4, 20, 15, 3, Black);
+            gfx.fillRoundRect(x + 2, y + 6, 16, 11, 1, White);
+            gfx.fillRoundRect(x + 19, y + 8, 4, 7, 1, Black);
+            gfx.fillRoundRect(x + 4, y + 8, 5, 7, 1, Black);
+            gfx.fillRoundRect(x + 11, y + 8, 5, 7, 1, Black);
             break;
     }
 }
 
 void flowArrow(Adafruit_GFX& gfx, int x, int centerY, bool right) {
-    const int tip = x + (right ? 22 : 0);
-    const int neck = x + (right ? 14 : 8);
-    gfx.fillTriangle(tip, centerY, neck, centerY - 5, neck, centerY + 5, Black);
-    gfx.fillRect(right ? x : neck, centerY - 1, 15, 3, Black);
+    const int tip = x + (right ? 21 : 1);
+    const int arm = x + (right ? 15 : 7);
+    symbolStroke(gfx, x + (right ? 1 : 21), centerY, tip, centerY);
+    symbolStroke(gfx, arm, centerY - 6, tip, centerY);
+    symbolStroke(gfx, arm, centerY + 6, tip, centerY);
 }
 
 struct LiveTile {
@@ -260,7 +266,7 @@ void batteryValues(Adafruit_GFX& gfx, const LiveTile& tile, Area area, int basel
 
     if (percent >= 0) {
         const int barY = baseline + 11;
-        gfx.drawRoundRect(area.x, barY, area.w, 12, 2, Black);
+        gfx.drawRoundRect(area.x, barY, area.w, 12, 4, Black);
         const int filled = std::lround((area.w - 6) * percent / 100.0);
         gfx.fillRect(area.x + 3, barY + 3, filled, 6, Black);
     }
@@ -301,7 +307,7 @@ void flowLabel(Adafruit_GFX& gfx, const LiveTile& tile, int x, int baseline) {
     const char* label = grid ? (tile.direction > 0 ? "Netzbezug" : "Einspeisung")
                              : (tile.direction > 0 ? "Entladen" : "Laden");
     const int width = textBounds(gfx, label, SmallBold).width + 46;
-    gfx.drawRoundRect(x, baseline - 17, width, 25, 4, Black);
+    gfx.drawRoundRect(x, baseline - 17, width, 25, 7, Black);
     flowArrow(gfx, x + 8, baseline - 5, tile.direction < 0);
     textAt(gfx, label, x + 38, baseline, SmallBold);
 }
@@ -426,8 +432,12 @@ std::array<DayMetric, AutonomyTile + 1> dailyTiles(const DashboardView& view) {
 }
 
 void metricHeading(Adafruit_GFX& gfx, const DayMetric& metric, Area area, int baseline, Font font) {
+    const auto* mark = qualityMark(metric.reading);
+    if (*mark && textBounds(gfx, metric.label, font).width + textBounds(gfx, mark, QualityMark).width + 6 > area.w) {
+        font = SmallBold;
+    }
     textAt(gfx, metric.label, area.x, baseline, font);
-    textRight(gfx, qualityMark(metric.reading), area.right(), baseline + 4, QualityMark);
+    textRight(gfx, mark, area.right(), baseline + 4, QualityMark);
 }
 
 void dailyTile(Adafruit_GFX& gfx, const DayMetric& metric, Area area, bool portrait, bool hideValue) {
