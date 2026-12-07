@@ -30,7 +30,20 @@ def glyph_data(font, character):
     for i, pixel in enumerate(pixels):
         if pixel:
             packed[i // 8] |= 0x80 >> (i % 8)
-    metrics = (cropped.width, cropped.height, advance, x + bounds[0], y + bounds[1])
+    width, height = cropped.size
+    x += bounds[0]
+    y += bounds[1]
+    if character.isalpha():
+        # Fit side bearings to the ink on the 1-bit grid. The larger heading
+        # keeps up to two pixels per side, the smaller fonts use one.
+        max_bearing = 2 if font.size >= 32 else 1
+        right_bearing = max(1, min(max_bearing, advance - x - width))
+        x = max(1, min(max_bearing, x))
+        advance = x + width + right_bearing
+        # Restore the common baseline after the bitmap is cropped.
+        if character not in "Qgjpqy":
+            y = -height
+    metrics = (width, height, advance, x, y)
     return packed, metrics
 
 

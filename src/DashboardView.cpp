@@ -380,7 +380,7 @@ int liveHeader(Adafruit_GFX& gfx, const DashboardView& view, Layout layout, bool
         const auto width = textBounds(gfx, notice, SmallBold).width;
         const int rowRight = baseline == stampBaseline ? stampX - 15 : right;
         if (x + width > rowRight) {
-            x = left;
+            x = layout.margin;
             baseline += 20;
         }
         x += textAt(gfx, notice, x, baseline, SmallBold) + 15;
@@ -591,7 +591,8 @@ void historyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& lay
                            (view.today.peak.quality & Known);
     if (!hasSeries) {
         const char* message = view.clock == ClockStatus::Waiting ? "Warte auf die Uhrzeit" : "Noch keine PV-Messwerte";
-        textCenter(gfx, message, gfx.width() / 2, chart.y + chart.h / 2, Body);
+        const auto font = textBounds(gfx, message, Body).width <= chart.w ? Body : Small;
+        textCenter(gfx, message, gfx.width() / 2, chart.y + chart.h / 2, font);
         return;
     }
 
@@ -600,7 +601,7 @@ void historyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& lay
     const auto peak = power(Reading::of(view.today.peak.value));
     char summary[56];
     const auto partial = view.today.peak.quality & Partial;
-    snprintf(summary, sizeof(summary), "Spitze %s %s%s", peak.digits, peak.unit, partial ? "  (Teilwert)" : "");
+    snprintf(summary, sizeof(summary), "Spitze %s %s%s", peak.digits, peak.unit, partial ? " (Teilwert)" : "");
     if (portrait) textAt(gfx, summary, chart.x, captionY + 28, SmallBold);
     else textRight(gfx, summary, chart.right(), captionY, SmallBold);
     pvChart(gfx, view.today, chart, portrait);
