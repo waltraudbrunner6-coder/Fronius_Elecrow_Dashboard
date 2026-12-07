@@ -20,7 +20,12 @@ public:
         started_ = true;
         lastStart_ = now;
         if (endpoint == refreshNext_) {
-            refreshNext_ = endpoint == Endpoint::Flow ? Endpoint::Meter : Endpoint::None;
+            if (endpoint == Endpoint::Flow) {
+                refreshNext_ = Endpoint::Meter;
+            } else {
+                refreshNext_ = flowAfterMeter_ ? Endpoint::Flow : Endpoint::None;
+                flowAfterMeter_ = false;
+            }
         }
     }
 
@@ -34,10 +39,15 @@ public:
     }
 
     void requestRefresh() {
-        if (refreshNext_ == Endpoint::None) refreshNext_ = Endpoint::Flow;
+        // An already pending meter call can finish first. It cannot satisfy a new Flow request.
+        if (refreshNext_ == Endpoint::Meter) flowAfterMeter_ = true;
+        else refreshNext_ = Endpoint::Flow;
     }
 
-    void reconnected() { refreshNext_ = Endpoint::Flow; }
+    void reconnected() {
+        refreshNext_ = Endpoint::Flow;
+        flowAfterMeter_ = false;
+    }
 
 private:
     uint32_t flowMs_;
@@ -48,5 +58,6 @@ private:
     uint64_t flowDue_{};
     uint64_t meterDue_{};
     bool started_{};
+    bool flowAfterMeter_{};
     Endpoint refreshNext_{Endpoint::Flow};
 };

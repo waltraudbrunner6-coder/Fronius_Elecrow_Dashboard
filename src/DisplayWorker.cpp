@@ -46,6 +46,7 @@ void runDisplay(void* argument) {
     uint64_t refreshedAt = 0;
     uint64_t lastFull = 0;
     uint64_t retryAt = 0;
+    uint64_t fastAllowedAt = 0;
     uint32_t checkedRevision = 0;
     uint32_t completedFullRefreshRevision = 0;
     uint32_t completedFastRefreshRevision = 0;
@@ -80,13 +81,18 @@ void runDisplay(void* argument) {
         const bool canPartial = shown && cfg::PartialRefresh && !forceFull && !pageChanged;
         const bool whiteFrame = canPartial && cfg::WhiteTileRefresh && renderWhiteTileFrame(canvas, shownView, view);
         const bool full = !canPartial || (redrawPage && !whiteFrame);
-        const bool fast = full && cfg::FastFullRefresh && shown && !forceFull && redrawPage;
+        const bool fast = full && cfg::FastFullRefresh && shown && !forceFull && redrawPage && now >= fastAllowedAt;
         const auto mode = fast ? Panel::FullMode::Fast : Panel::FullMode::Regular;
         if (!initialized) initialized = panel.begin();
         if (!initialized || !(full ? panel.full(frame, mode) : refreshPartial(panel, canvas, view, whiteFrame))) {
             logMessage("[EPD] BUSY-Timeout, erneute Initialisierung in %u ms\n", RetryMs);
             initialized = shown = false;
-            retryAt = monotonicMs() + RetryMs;
+            const auto failedAt = monotonicMs();
+            retryAt = failedAt + RetryMs;
+            if (fast) {
+                fastAllowedAt = failedAt + cfg::FastFullRetryMs;
+                logMessage("[EPD] Fast Full Refresh pausiert für %u ms\n", cfg::FastFullRetryMs);
+            }
             continue;
         }
 

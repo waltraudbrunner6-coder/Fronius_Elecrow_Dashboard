@@ -9,6 +9,9 @@
 namespace {
 constexpr size_t index(Daily value) { return static_cast<size_t>(value); }
 constexpr size_t index(Counter value) { return static_cast<size_t>(value); }
+constexpr Daily gridEstimate(Counter source) {
+    return source == Counter::Import ? Daily::ImportEstimate : Daily::ExportEstimate;
+}
 constexpr Daily rateMetrics[] = {Daily::Pv, Daily::House, Daily::DirectPv,
                                  Daily::MatchedHouse, Daily::LocalSupply,
                                  Daily::ImportEstimate, Daily::ExportEstimate};
@@ -84,6 +87,16 @@ bool DayEnergy::restore(const DayRecord& saved) {
         if (record_.values[index(metric)].quality & Known) markPartial(record_.values[index(metric)]);
     }
     if (record_.peak.quality & Known) markPartial(record_.peak);
+    if constexpr (cfg::GridPowerFallback) {
+        // Older firmware may have saved a baseline and an estimate before the first counter delta.
+        for (const auto source : {Counter::Import, Counter::Export}) {
+            const auto metric = source == Counter::Import ? Daily::Import : Daily::Export;
+            const auto baseline = record_.counters[index(source)].utcMs;
+            if (!(record_.values[index(metric)].quality & Known) && baseline > record_.day.startMs) {
+                keepGridEstimate(source, metric, baseline);
+            }
+        }
+    }
     return true;
 }
 
@@ -151,6 +164,25 @@ void DayEnergy::integrate(Daily metric, Reading watts, SampleTime at) {
     previous = {watts, at};
 }
 
+void DayEnergy::integrateGrid(Counter source, Reading watts, SampleTime at) {
+    const auto estimate = gridEstimate(source);
+    if (record_.counters[index(source)].utcMs < record_.day.startMs) {
+        integrate(estimate, watts, at);
+    } else {
+        // Keep the latest rate so an outage spanning midnight can start a new estimate.
+        previousRates_[index(estimate)] = {watts, at};
+    }
+}
+
+void DayEnergy::keepGridEstimate(Counter source, Daily metric, int64_t baselineMs) {
+    const auto& estimate = record_.values[index(gridEstimate(source))];
+    // A legacy estimate or one accumulated while verifying a reset may already cover the first delta.
+    if ((estimate.quality & Known) && estimate.updatedMs <= baselineMs) {
+        add(record_.values[index(metric)], estimate.value, baselineMs, Estimated | Partial);
+        dirty_ = true;
+    }
+}
+
 bool DayEnergy::counter(Counter source, Daily metric, Reading wh, SampleTime at,
                         double maxW, uint32_t boundaryMs, uint32_t reportLagMs) {
     if (!wh.valid) return false;
@@ -159,29 +191,39 @@ bool DayEnergy::counter(Counter source, Daily metric, Reading wh, SampleTime at,
     auto& pending = pendingCounters_[index(source)];
     const CounterPoint current{wh.value, at.utcMs};
     if (at.utcMs <= previous.utcMs) return false;
-    if (!previous.utcMs) {
-        if (at.utcMs > record_.day.startMs) markPartial(value);
-    } else {
-        if (!plausibleDelta(previous, current, maxW, reportLagMs)) {
-            if (!pending.utcMs || !plausibleDelta(pending, current, maxW, reportLagMs)) {
-                pending = current;
-                return false;
+    auto baseline = previous;
+    if (previous.utcMs && !plausibleDelta(previous, current, maxW, reportLagMs)) {
+        if (!pending.utcMs || !plausibleDelta(pending, current, maxW, reportLagMs)) {
+            pending = current;
+            return false;
+        }
+        // Two matching readings on the new scale. Resume without the discontinuity.
+        markPartial(value);
+        baseline = pending;
+    }
+
+    const auto start = record_.day.startMs;
+    const auto duration = current.utcMs - baseline.utcMs;
+    const bool crossesMidnight = baseline.utcMs && baseline.utcMs < start && duration <= boundaryMs;
+    if (previous.utcMs < start && at.utcMs > start && !crossesMidnight) {
+        markPartial(value);
+        if (cfg::GridPowerFallback && source != Counter::Pv && baseline.utcMs != start) {
+            // Count the power estimate only up to the point from which the meter delta starts.
+            const auto takeover = baseline.utcMs >= start ? baseline.utcMs : at.utcMs;
+            if (takeover == at.utcMs) {
+                const auto estimate = gridEstimate(source);
+                const auto last = previousRates_[index(estimate)];
+                if (last.watts.valid && continuous(last.time, at)) integrate(estimate, last.watts, at);
             }
-            // Two matching readings on the new scale. Resume without the discontinuity.
-            markPartial(value);
-            previous = pending;
+            keepGridEstimate(source, metric, takeover);
         }
-        const auto start = record_.day.startMs;
-        const auto duration = current.utcMs - previous.utcMs;
-        const double delta = current.wh - previous.wh;
-        if (previous.utcMs >= start) {
-            add(value, delta, at.utcMs, reportLagMs ? Estimated : 0);
-        } else if (at.utcMs > start && duration <= boundaryMs) {
-            const double fraction = static_cast<double>(current.utcMs - start) / duration;
-            add(value, delta * fraction, at.utcMs, Estimated);
-        } else if (at.utcMs > start) {
-            markPartial(value);
-        }
+    }
+    const double delta = current.wh - baseline.wh;
+    if (baseline.utcMs >= start) {
+        add(value, delta, at.utcMs, reportLagMs ? Estimated : 0);
+    } else if (crossesMidnight && at.utcMs > start) {
+        const double fraction = static_cast<double>(current.utcMs - start) / duration;
+        add(value, delta * fraction, at.utcMs, Estimated);
     }
     previous = current;
     pending = {};
@@ -228,8 +270,8 @@ void DayEnergy::flow(SampleTime at, const FlowData& data) {
     if constexpr (cfg::GridPowerFallback) {
         const auto import = data.grid.valid ? Reading::of(std::max(0.0, data.grid.value)) : Reading{};
         const auto exportPower = data.grid.valid ? Reading::of(std::max(0.0, -data.grid.value)) : Reading{};
-        integrate(Daily::ImportEstimate, import, at);
-        integrate(Daily::ExportEstimate, exportPower, at);
+        integrateGrid(Counter::Import, import, at);
+        integrateGrid(Counter::Export, exportPower, at);
     }
 
     Reading matchedHouse;
@@ -273,7 +315,7 @@ DayView DayEnergy::view(SampleTime now) const {
                            static_cast<uint8_t>(house.quality | supply.quality)};
     }
 
-    // Loss of the meter is visible immediately in the status bar. Temporarily mark
+    // Loss of the meter is visible in the dashboard. Temporarily mark
     // old counter values as partial, without losing coverage if the counters return.
     for (const auto metric : {Daily::Import, Daily::Export, Daily::Pv}) {
         if (metric == Daily::Pv && !cfg::UseInverterTotalForPv) continue;
@@ -284,8 +326,12 @@ DayView DayEnergy::view(SampleTime now) const {
     if constexpr (cfg::GridPowerFallback) {
         auto& imported = result.values[index(Daily::Import)];
         auto& exported = result.values[index(Daily::Export)];
-        if (!(imported.quality & Known)) imported = result.values[index(Daily::ImportEstimate)];
-        if (!(exported.quality & Known)) exported = result.values[index(Daily::ExportEstimate)];
+        if (!(imported.quality & Known) && record_.counters[index(Counter::Import)].utcMs < record_.day.startMs) {
+            imported = result.values[index(Daily::ImportEstimate)];
+        }
+        if (!(exported.quality & Known) && record_.counters[index(Counter::Export)].utcMs < record_.day.startMs) {
+            exported = result.values[index(Daily::ExportEstimate)];
+        }
     }
     return result;
 }

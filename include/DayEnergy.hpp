@@ -70,6 +70,8 @@ private:
 
     bool advance(SampleTime now);
     void integrate(Daily metric, Reading watts, SampleTime at);
+    void integrateGrid(Counter source, Reading watts, SampleTime at);
+    void keepGridEstimate(Counter source, Daily metric, int64_t baselineMs);
     bool counter(Counter source, Daily metric, Reading wh, SampleTime at,
                  double maxW, uint32_t boundaryMs, uint32_t reportLagMs);
     void trackPv(Reading watts, SampleTime at);

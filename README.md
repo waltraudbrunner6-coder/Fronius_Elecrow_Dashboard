@@ -77,7 +77,7 @@ Belegung und 800 Controller-Spalten für 792 sichtbare Pixel stammen aus Elecrow
 
 ## Datenquellen und Vorzeichen
 
-Die Firmware fragt PowerFlow und den Smart Meter standardmäßig alle fünf Minuten über zwei lokale HTTP-GET-Endpunkte ab. Zwischen Aufrufen liegen mindestens vier Sekunden. **Exit** zieht den nächsten Abruf vor. Bei einem Fehler wird der betreffende Endpunkt separat erneut versucht. Die Firmware prüft HTTP-Status, Antwortgröße, JSON, `Head.Status.Code`, Datentypen und Wertebereiche. [Fronius Solar API V1, §2.6, §4.8 und §4.11](https://github.com/michaelradhuber/Fronius_Solar_Display/blob/c21cea6d2e9eb7f25c6444dd53fecd17f6d0dcf3/docs/solar_api.pdf)
+Die Firmware fragt PowerFlow und den Smart Meter standardmäßig alle fünf Minuten über zwei lokale HTTP-GET-Endpunkte ab. Zwischen Aufrufen liegen mindestens vier Sekunden. **Exit** zieht den nächsten Abruf vor. Ein bereits anstehender Smart-Meter-Abruf kann zuerst abgeschlossen werden. Erst eine verwertbare PowerFlow-Antwort auf einen nach dem Tastendruck begonnenen Abruf bestätigt **Exit**. Bei einem Fehler wird der betreffende Endpunkt separat erneut versucht. Die Firmware prüft HTTP-Status, Antwortgröße, JSON, `Head.Status.Code`, Datentypen und Wertebereiche. [Fronius Solar API V1, §2.6, §4.8 und §4.11](https://github.com/michaelradhuber/Fronius_Solar_Display/blob/c21cea6d2e9eb7f25c6444dd53fecd17f6d0dcf3/docs/solar_api.pdf)
 
 | Anzeige | Solar API V1 und Umrechnung |
 |---|---|
@@ -99,7 +99,7 @@ Gezählt wird vom Beginn des lokalen Wiener Kalendertags bis zur letzten gültig
 | Tageswert | Berechnung |
 |---|---|
 | **PV-Ertrag** | Standardmäßig trapezförmige Integration von `Site.P_PV` auf der DC-Seite. Das erfasst auch PV-Energie, die in den Speicher fließt. `E_Day` und `E_Year` bleiben beim GEN24 laut Spezifikation leer. Das kumulative `Site.E_Total` erfasst AC-Energie und wird beim GEN24 seit Firmware 1.14 ca. alle fünf Minuten aktualisiert. Wer ausdrücklich diesen AC-Wert anzeigen möchte, aktiviert `UseInverterTotalForPv`. Die Anzeige heißt dann **WR-Ertrag**. |
-| **Netzbezug / Einspeisung** | Differenzen der jeweiligen Smart-Meter-Zähler seit Tagesbeginn. Im selben Tag zählt der Zähler auch über WLAN-Ausfälle und Neustarts hinweg. Bis ein Zählerdelta verfügbar ist, kann `P_Grid` je Richtung eine gekennzeichnete Schätzung liefern. Bei verfügbaren Zählerwerten ersetzt die Differenz die Schätzung vollständig. |
+| **Netzbezug / Einspeisung** | Differenzen der jeweiligen Smart-Meter-Zähler seit Tagesbeginn. Im selben Tag zählt der Zähler auch über WLAN-Ausfälle und Neustarts hinweg. Wird erstmals später am Tag ein Referenzstand verfügbar, bleibt die `P_Grid`-Schätzung bis zu diesem Stand erhalten. Ab dem Referenzstand zählen die Zählerdifferenzen. Gemischte Werte tragen `~*`. Wenn ein Zählerdelta den Tagesbeginn abdeckt, zählt dieses Delta für den abgedeckten Zeitraum. |
 | **Verbrauch** | Integration der gemeldeten Hauslast `L = -P_Load`. Die Batterieladung wird dem Hausverbrauch nicht hinzuaddiert. |
 | **PV direkt** | Geschätzter direkter PV-Eigenverbrauch im Haus. Je Stichprobe `clamp(L − max(P_Grid, 0) − max(P_Akku, 0), 0, P_PV)`. Netzbezug und volle gemeldete Batterieentladung werden zuerst der Last zugeordnet. Dadurch ist der Wert konservativ. Aus PV gespeicherte Energie taucht hier weder beim Laden noch bei späterer Entladung ein zweites Mal auf. |
 | **Autarkie** | `100 × ∫max(L − max(P_Grid, 0), 0) / ∫L`, über dieselben Intervalle mit gültiger Last und Netzleistung. Enthält die örtliche Versorgung einschließlich Batterie, ohne Herkunftsnachweis für gespeicherte Energie. Bei gleichzeitiger Netzladung kann die Schätzung niedriger ausfallen. Bei fehlender belastbarer Last oder einem Nenner von null erscheint `--`. |
@@ -113,12 +113,13 @@ Der ESP32 sichert nur geänderte Datensätze, normalerweise alle fünf Minuten u
 
 ## Uhrzeit, E-Paper und Dauerbetrieb
 
-- Beim Kaltstart bleiben die Tageswerte bis zur ersten plausiblen SNTP-Zeit ausgesetzt. Die letzte gesicherte Messzeit setzt eine Untergrenze. Nach einer Synchronisation läuft die Dashboard-Uhr monoton weiter, auch wenn SNTP ausfällt. Ein größerer Zeitsprung sowie ein weiter Sprung vom gesicherten Stand beim Kaltstart müssen durch eine zweite konsistente Antwort bestätigt werden. Mit einem lokalen NTP-Server im LAN kann die Anlage nach einem Stromausfall auch ohne Internet den Tag korrekt bestimmen.
+- Beim Kaltstart bleiben die Tageswerte bis zur ersten plausiblen SNTP-Zeit ausgesetzt. Sobald eine gültige Tageszeit vorliegt, zieht die Firmware einen PowerFlow- und Smart-Meter-Abruf vor. Die letzte gesicherte Messzeit setzt eine Untergrenze. Nach einer Synchronisation läuft die Dashboard-Uhr monoton weiter, auch wenn SNTP ausfällt. Ein größerer Zeitsprung sowie ein weiter Sprung vom gesicherten Stand beim Kaltstart müssen durch eine zweite konsistente Antwort bestätigt werden. Mit einem lokalen NTP-Server im LAN kann die Anlage nach einem Stromausfall auch ohne Internet den Tag korrekt bestimmen.
 - E-Paper-Aktualisierung und Solar-API-Abfrage sind getrennt. Reguläre Messwertänderungen verwenden standardmäßig einen Teilrefresh, der nur geänderte Zeilenbänder überträgt. Die SSD1683-Wellenform wirkt technisch auf das ganze Panel. Seitenwechsel verwenden Elecrows Fast Full Refresh. Ein regulärer Vollrefresh erfolgt beim Start, per **Menü** und standardmäßig alle 30 Minuten. [Elecrow-Beispiel `5.79_Global_refresh`](https://github.com/Elecrow-RD/CrowPanel-ESP32-5.79-E-paper-HMI-Display-with-272-792/tree/453aa9ec9ccb94bc0c91c81c68eaeef851317aee/example/arduino/Examples/5.79_Global_refresh)
 - Der ausgewogene Teilrefresh treibt umschaltende Pixel für je 25 Bilder in beide Richtungen. Er vertieft dabei erst die alte Farbe und stellt dann die neue dar. Gleichbleibende Pixel bekommen keinen Schwarz- oder Weißimpuls. Bei 50 Hz dauert die Wellenform rund eine Sekunde zuzüglich Übertragung und Controllerlaufzeit. [Messungen am CrowPanel 5,79″](https://github.com/tommyothen/esphome-crowpanel-epaper/blob/a924be0c7a26031ee600e452ee32549092df5d0f/docs/crowpanel-579.md) · [Lizenzhinweis](THIRD_PARTY_NOTICES.md)
 - Auf **Aktuelle Daten** und **Tagesdaten** blendet ein weißer Zwischenrefresh geänderte Kachelwerte kurz aus. Ein zweiter Teilrefresh zeigt die neuen Werte an. Das betrifft auch Änderungen der angezeigten Flussrichtung oder des Batterieladestands. Die Auswahl richtet sich nach dem angezeigten Wert samt Einheit. Überschriften, Symbole und unveränderte Kacheln bleiben im Zwischenbild sichtbar.
 - Elecrow nennt 0–50 °C als Betriebsbereich für das Panel. Die Lesbarkeit und das Ghosting sind am eigenen Panel zu prüfen, besonders am Rand des Temperaturbereichs. Bei deaktiviertem Teilrefresh liegt zwischen Vollupdates durch reine Datenänderungen ein Mindestabstand von 30 Sekunden.
 - Bedienung, HTTP-Abfragen und Display laufen getrennt. Der Regler hat zeitbasierte Entprellung. Der ESP32 bleibt im Betrieb. Bei ausbleibendem BUSY-Signal wird der Panel-Treiber erneut initialisiert. Ein Task-Watchdog überwacht Hauptschleife, Netzwerktask und Displaytask.
+- Nach einem Timeout beim Fast Full Refresh wechselt der Treiber vorübergehend auf reguläre Vollrefreshs. Standardmäßig probiert er den schnellen Modus nach zehn Minuten erneut anlässlich eines geeigneten Refreshs.
 
 ## Konfiguration
 
@@ -128,7 +129,7 @@ Der ESP32 sichert nur geänderte Datensätze, normalerweise alle fünf Minuten u
 | `DASH_FRONIUS_IP`, `ApiPort` | `0.0.0.0` und Port `80` |
 | `MeterSerial`, `AllowMissingMeterLocation` | `635831725` und `false`. Standortprüfung nur lockern, wenn der Zähler am Netzübergabepunkt installiert ist und das Feld in der Firmware fehlt. |
 | `BatteryInstalled` | `true`. Für eine Anlage ohne Speicher ausdrücklich `false` setzen. |
-| `UseInverterTotalForPv`, `GridPowerFallback` | `false` und `true`. AC-Tageszähler als alternative Anzeige und Integration von `P_Grid` bis zum ersten bestätigten Zählerdelta. |
+| `UseInverterTotalForPv`, `GridPowerFallback` | `false` und `true`. AC-Tageszähler als alternative Anzeige und Integration von `P_Grid` bis zum ersten brauchbaren Referenzstand je Netzrichtung. |
 | `MaxPvW`, `MaxHouseW`, `MaxGridW`, `MaxBatteryW` | 20.000 / 60.000 / 55.000 / 16.000 W als Plausibilitätsgrenzen, bei Bedarf an die Anlage anpassen |
 | `DirectionDeadbandW` | 10 W, wirkt auf Richtungspfeile ohne die Energieintegration zu ändern |
 | `DataRefreshMs`, `SolarApiMinSpacingMs` | 300.000 / 4.000 ms. Der erste Wert steuert im Normalbetrieb den automatischen Abruf von PowerFlow und Smart Meter. |
@@ -143,6 +144,7 @@ Der ESP32 sichert nur geänderte Datensätze, normalerweise alle fünf Minuten u
 | `PartialRefresh`, `BalancedPartialRefresh` | Beide `true`. `BalancedPartialRefresh = false` verwendet für Teilrefreshs wieder die im SSD1683 hinterlegte Wellenform. |
 | `WhiteTileRefresh` | `true`. Aktiviert den weißen Zwischenschritt für geänderte Kachelwerte bei Teilrefreshs. `false` schaltet den Zwischenschritt ab. |
 | `FullRefreshMs`, `FastFullRefresh` | 1.800.000 ms und `true`. `FastFullRefresh = false` verwendet den regulären Vollrefresh für Seitenwechsel und für die Rückmeldung zu **Exit** ohne weißen Zwischenrefresh. Das ist bei Kälte eine Alternative. |
+| `FastFullRetryMs` | 600.000 ms Sperrzeit für Fast Full Refresh nach einem Timeout in diesem Modus. |
 | `DisplayPollMs`, `FullOnlyMinMs` | 5.000 ms für die Prüfung lokaler Anzeigeänderungen und 30.000 ms Mindestintervall für reine Datenaktualisierungen bei deaktiviertem Teilrefresh |
 | `AutoReturn`, `AutoReturnMs`, `DialDebounceMs` | `true`, 60.000 ms und 12 ms |
 | `Debug`, `WatchdogSeconds` | `true` bei 115200 Baud und 35 s Task-Watchdog |

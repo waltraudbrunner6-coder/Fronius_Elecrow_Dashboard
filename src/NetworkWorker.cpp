@@ -156,10 +156,16 @@ void runNetwork(void*) {
 
     for (;;) {
         esp_task_wdt_reset();
-        if (ulTaskNotifyTake(pdTRUE, 0)) {
+        uint32_t requests{};
+        if (xTaskNotifyWait(0, UINT32_MAX, &requests, 0) == pdTRUE) {
             schedule.requestRefresh();
-            manualRefreshPending = true;
-            logMessage("[Solar API] Manueller Abruf angefordert\n");
+            if (requests & static_cast<uint32_t>(RefreshReason::Manual)) {
+                manualRefreshPending = true;
+                logMessage("[Solar API] Manueller Abruf angefordert\n");
+            }
+            if (requests & static_cast<uint32_t>(RefreshReason::ClockReady)) {
+                logMessage("[Solar API] Abruf nach erstem Zeitabgleich angefordert\n");
+            }
         }
         const auto now = monotonicMs();
         const bool wifi = cfg::Simulation ? simulatedWifi(worker.simulationOffsetMs + now)
@@ -197,9 +203,12 @@ void runNetwork(void*) {
                 if (endpoint != Endpoint::None) {
                     schedule.started(endpoint, started);
                     NetworkEvent event;
+                    event.startedAtMs = started;
                     poll(endpoint, address, started, freshness, event);
-                    event.manualRefresh = manualRefreshPending;
-                    manualRefreshPending = false;
+                    if (endpoint == Endpoint::Flow && manualRefreshPending && usable(event.status)) {
+                        event.manualRefresh = true;
+                        manualRefreshPending = false;
+                    }
                     schedule.finished(endpoint, usable(event.status), event.atMs);
                     publish(event);
                 }
@@ -221,8 +230,8 @@ bool startNetworkWorker(QueueHandle_t events, uint64_t offsetMs) {
     return xTaskCreatePinnedToCore(runNetwork, "solar-api", 11264, nullptr, 1, &networkTask, 0) == pdPASS;
 }
 
-void requestNetworkRefresh() {
-    if (networkTask) xTaskNotifyGive(networkTask);
+void requestNetworkRefresh(RefreshReason reason) {
+    if (networkTask) xTaskNotify(networkTask, static_cast<uint32_t>(reason), eSetBits);
 }
 
 const char* statusName(DataStatus status) {

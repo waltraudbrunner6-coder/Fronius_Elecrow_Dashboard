@@ -12,9 +12,12 @@ struct NetworkEvent {
     uint64_t atMs{};
     FlowData flow{};
     MeterData meter{};
-    bool manualRefresh{};  // First response to a pending manual refresh request.
+    bool manualRefresh{};  // First usable PowerFlow reply to a pending manual request.
+    uint64_t startedAtMs{};
 };
 
+enum class RefreshReason : uint32_t { Manual = 1, ClockReady = 2 };
+
 bool startNetworkWorker(QueueHandle_t events, uint64_t simulationOffsetMs);
-void requestNetworkRefresh();
+void requestNetworkRefresh(RefreshReason reason);
 const char* statusName(DataStatus status);

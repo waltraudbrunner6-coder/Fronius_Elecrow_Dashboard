@@ -197,7 +197,7 @@ void outageAndRestart() {
     CHECK(energy.meter(at(30000), meter(10010, 20020)));
     const auto initial = energy.view(at(30000));
     CHECK(daily(initial, Daily::Import).value == 10);
-    CHECK(daily(initial, Daily::Export).value == 20);  // Replaces the integration estimate.
+    CHECK(daily(initial, Daily::Export).value == 20);  // The meter covers the day from midnight.
 
     const auto saved = sealRecord(energy.record(), siteFingerprint(), UINT32_MAX);
     CHECK(validSlot(saved, siteFingerprint()));
@@ -249,6 +249,62 @@ void meterDiscontinuities() {
     data = startup.view(at(3630000));
     CHECK(daily(data, Daily::Import).value == 12);
     CHECK(daily(data, Daily::Import).quality & Partial);
+}
+
+void gridEstimateTakeover() {
+    constexpr int64_t FirstBaseline = 4 * 3600000;
+    const auto sample = flow(0, 1000, 1000, 0);
+    DayEnergy energy;
+    for (int64_t elapsed = 0; elapsed <= FirstBaseline; elapsed += cfg::FlowPollMs) {
+        energy.flow(at(elapsed), sample);
+    }
+    CHECK(near(daily(energy.view(at(FirstBaseline)), Daily::Import).value, 4000));
+    CHECK(energy.meter(at(FirstBaseline), meter(504000, 70000)));
+    const auto baseline = energy.record();
+    CHECK(near(daily(energy.view(at(FirstBaseline)), Daily::Import).value, 4000));
+
+    const auto second = at(FirstBaseline + 300000);
+    energy.flow(second, sample);
+    CHECK(energy.meter(second, meter(504083, 70000)));
+    const auto mixed = daily(energy.view(second), Daily::Import);
+    CHECK(near(mixed.value, 4083));
+    CHECK(mixed.quality == (Known | Estimated | Partial));
+    const auto slot = sealRecord(energy.record(), siteFingerprint(), 1);
+    CHECK(validSlot(slot, siteFingerprint()));
+
+    DayEnergy resumed;
+    CHECK(resumed.restore(slot.record));
+    CHECK(resumed.meter(at(FirstBaseline + 600000), meter(504160, 70000)));
+    CHECK(near(daily(resumed.view(at(FirstBaseline + 600000)), Daily::Import).value, 4160));
+
+    auto legacy = baseline;
+    legacy.values[static_cast<size_t>(Daily::Import)] = {0, 0, Partial};
+    CHECK(resumed.restore(legacy));
+    CHECK(resumed.meter(second, meter(504083, 70000)));
+    CHECK(near(daily(resumed.view(second), Daily::Import).value, 4083));
+
+    auto& legacyEstimate = legacy.values[static_cast<size_t>(Daily::ImportEstimate)];
+    legacy.lastSampleMs = legacyEstimate.updatedMs = second.utcMs;
+    legacyEstimate.value += 83;
+    CHECK(resumed.restore(legacy));
+    CHECK(resumed.meter(second, meter(504083, 70000)));
+    CHECK(near(daily(resumed.view(second), Daily::Import).value, 83));  // Only the nonoverlapping delta is usable.
+
+    DayEnergy exportEstimate;
+    const auto exportFlow = flow(2000, 200, -1800, 0);
+    exportEstimate.flow(at(0), exportFlow);
+    exportEstimate.flow(at(300000), exportFlow);
+    CHECK(exportEstimate.meter(at(304000), meter(50000, 70000)));
+    exportEstimate.flow(at(600000), exportFlow);
+    CHECK(exportEstimate.meter(at(604000), meter(50000, 70150)));
+    CHECK(near(daily(exportEstimate.view(at(604000)), Daily::Export).value, 302));
+
+    DayEnergy midnightMeter;
+    midnightMeter.meter(at(-150000), meter(504000, 70000));
+    midnightMeter.flow(at(0), sample);
+    midnightMeter.flow(at(120000), sample);
+    CHECK(midnightMeter.meter(at(150000), meter(504100, 70000)));
+    CHECK(near(daily(midnightMeter.view(at(150000)), Daily::Import).value, 50));
 }
 
 void powerAtRegularCadence() {
@@ -329,13 +385,16 @@ void manualRefresh() {
     CHECK(p.next(PressedAt + Spacing) == Endpoint::Meter);
     p.started(Endpoint::Meter, PressedAt + Spacing);
     p.finished(Endpoint::Meter, true, PressedAt + Spacing + 100);
-    CHECK(p.next(Interval) == Endpoint::None);
-    CHECK(p.next(PressedAt + Interval) == Endpoint::Flow);
-
-    const auto secondPress = PressedAt + Spacing + 200;
-    p.requestRefresh();
-    CHECK(p.next(secondPress) == Endpoint::None);
-    CHECK(p.next(PressedAt + 2 * Spacing) == Endpoint::Flow);
+    const auto followUpFlow = PressedAt + 2 * Spacing;
+    CHECK(p.next(followUpFlow - 1) == Endpoint::None);
+    CHECK(p.next(followUpFlow) == Endpoint::Flow);
+    p.started(Endpoint::Flow, followUpFlow);
+    p.finished(Endpoint::Flow, true, followUpFlow + 100);
+    CHECK(p.next(followUpFlow + Spacing) == Endpoint::Meter);
+    p.started(Endpoint::Meter, followUpFlow + Spacing);
+    p.finished(Endpoint::Meter, true, followUpFlow + Spacing + 100);
+    CHECK(p.next(followUpFlow + Interval - 1) == Endpoint::None);
+    CHECK(p.next(followUpFlow + Interval) == Endpoint::Flow);
 }
 
 void clocksAndControls() {
@@ -484,6 +543,7 @@ int main() {
     batteryAndZero();
     outageAndRestart();
     meterDiscontinuities();
+    gridEstimateTakeover();
     powerAtRegularCadence();
     dayBoundaries();
     clocksAndControls();

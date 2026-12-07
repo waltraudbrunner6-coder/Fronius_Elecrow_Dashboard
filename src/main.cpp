@@ -26,6 +26,8 @@ uint64_t nextSaveAt{};
 uint64_t nextViewAt{};
 int32_t activeDay{};
 bool refreshFeedbackPending{};
+uint64_t lastExitAt{};
+bool clockRefreshRequested{};
 
 struct Contact {
     int pin;
@@ -93,7 +95,8 @@ bool readDial(uint64_t now) {
             ++view.fullRefreshRevision;
         } else if (contact.pin == cfg::pin::Exit) {
             refreshFeedbackPending = before == Page::Live;
-            requestNetworkRefresh();
+            lastExitAt = now;
+            requestNetworkRefresh(RefreshReason::Manual);
             view.page = Page::Live;
             switched = true;
         } else if (!switched) {
@@ -179,7 +182,7 @@ void loop() {
     while (xQueueReceive(networkEvents, &event, 0) == pdTRUE) {
         processNetwork(event);
         ++view.networkRevision;
-        if (event.manualRefresh) {
+        if (event.manualRefresh && event.startedAtMs >= lastExitAt) {
             if (refreshFeedbackPending && view.page == Page::Live) ++view.fastRefreshRevision;
             refreshFeedbackPending = false;
         }
@@ -189,6 +192,10 @@ void loop() {
     const auto now = monotonicMs();
     const auto at = dashboardClock.timeAt(now);
     const bool timeAvailable = energy.tick(at);
+    if (!cfg::Simulation && timeAvailable && !clockRefreshRequested) {
+        clockRefreshRequested = true;
+        requestNetworkRefresh(RefreshReason::ClockReady);
+    }
     if (changed || now >= nextViewAt) {
         publishView(now, at, timeAvailable);
         nextViewAt = now + 250;
