@@ -68,7 +68,7 @@ Belegung und 800 Controller-Spalten für 792 sichtbare Pixel stammen aus Elecrow
 
 ## Bedienung
 
-- **Aktuelle Daten** zeigen PV-Produktion, Hausverbrauch, Netz- und Batteriefluss mit großen Zahlen. Pfeile und Text kennzeichnen die Richtung. In der Zeile **Batterie** steht der Ladestand in Prozent. Hinweise zu Verbindungsproblemen, alten Daten, Zeit, Speicher und aktivem Notstrom erscheinen neben oder unter der Überschrift.
+- **Aktuelle Daten** zeigen PV-Produktion, Hausverbrauch und Netzfluss mit großen Zahlen. In der Batteriekachel steht der Ladestand als großer Prozentwert mit Balken. Darunter stehen Flussrichtung und Lade- oder Entladeleistung. Hinweise zu Verbindungsproblemen, alten Daten, Zeit, Speicher und aktivem Notstrom erscheinen neben oder unter der Überschrift.
 - **Tagesdaten** gruppieren PV-Ertrag und PV-Spitze, Verbrauch und direkten PV-Eigenverbrauch sowie Einspeisung und Netzbezug. Die Autarkie steht in einem eigenen Feld mit Prozentwert und Balken.
 - **PV-Verlauf** zeigt die 5-Minuten-Maxima von `P_PV` über den lokalen Kalendertag mit der beobachteten Spitze. Zeitfenster ohne Messpunkte bleiben als Lücken sichtbar.
 - Regler **vor** oder **drücken** wechselt zur nächsten Ansicht. Regler **zurück** wechselt zur vorigen Ansicht. **Menü** führt einen regulären Vollrefresh der aktuellen Seite aus. **Exit** öffnet die Hauptseite und fragt beide Datenquellen vorzeitig ab. Ist die Hauptseite bereits geöffnet, werden geänderte Kachelwerte über einen weißen Zwischenschritt aktualisiert. Bei identischer Anzeige bestätigt ein schneller Vollrefresh den Abruf. Der Fronius-Mindestabstand gilt auch dabei. Nach 60 Sekunden ohne Eingabe kehrt die Anzeige standardmäßig zur Hauptseite zurück.

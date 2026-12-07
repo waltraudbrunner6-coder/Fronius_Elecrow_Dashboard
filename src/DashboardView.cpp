@@ -253,6 +253,40 @@ int chargePercent(Reading charge) {
     return charge.valid ? static_cast<int>(std::lround(charge.value)) : -1;
 }
 
+void batteryValues(Adafruit_GFX& gfx, const LiveTile& tile, Area area, int baseline) {
+    const int percent = chargePercent(tile.charge);
+    Value charge{"--", "%"};
+    if (percent >= 0) snprintf(charge.digits, sizeof(charge.digits), "%d", percent);
+    valueAt(gfx, charge, area.x, baseline, area.w, LiveNumber, UnitPosition::Inline, Heading);
+
+    if (percent >= 0) {
+        const int barY = baseline + 11;
+        gfx.drawRoundRect(area.x, barY, area.w, 12, 2, Black);
+        const int filled = std::lround((area.w - 6) * percent / 100.0);
+        gfx.fillRect(area.x + 3, barY + 3, filled, 6, Black);
+    }
+
+    const int flowY = baseline + 46;
+    const auto watts = power(tile.reading);
+    char amount[32];
+    if (watts.unit) snprintf(amount, sizeof(amount), "%s %s", watts.digits, watts.unit);
+    else snprintf(amount, sizeof(amount), "%s", watts.digits);
+    int amountY = flowY;
+    if (tile.reading.valid && tile.direction) {
+        constexpr int ArrowSpace = 27;
+        const char* label = tile.direction < 0 ? "Laden" : "Entladen";
+        if (ArrowSpace + textBounds(gfx, label, SmallBold).width + textBounds(gfx, amount, SmallBold).width + 6 > area.w) {
+            amountY += 19;
+        }
+        flowArrow(gfx, area.x, flowY - 5, tile.direction < 0);
+        textAt(gfx, label, area.x + ArrowSpace, flowY, SmallBold);
+    } else if (tile.reading.valid) {
+        textAt(gfx, std::lround(std::abs(tile.reading.value)) == 0 ? "Ruhe" : "Kleiner Fluss",
+               area.x, flowY, Small);
+    }
+    textRight(gfx, amount, area.right(), amountY, SmallBold);
+}
+
 void flowLabel(Adafruit_GFX& gfx, const LiveTile& tile, int x, int baseline) {
     const bool grid = tile.symbol == Icon::Grid;
     if (!tile.reading.valid) {
@@ -278,13 +312,11 @@ void liveTile(Adafruit_GFX& gfx, const LiveTile& tile, Area area, bool portrait,
     const int valueY = area.y + (portrait ? 88 : 99);
     icon(gfx, tile.symbol, area.x, labelY - 20);
     const int labelX = area.x + 33;
-    const int labelWidth = textAt(gfx, tile.label, labelX, labelY, portrait ? Body : SmallBold);
+    textAt(gfx, tile.label, labelX, labelY, portrait ? Body : SmallBold);
     if (hideValue) return;
     if (tile.symbol == Icon::Battery && cfg::BatteryInstalled) {
-        char charge[16] = "-- %";
-        const int percent = chargePercent(tile.charge);
-        if (percent >= 0) snprintf(charge, sizeof(charge), "%d %%", percent);
-        textAt(gfx, charge, labelX + labelWidth + 10, labelY, SmallBold);
+        batteryValues(gfx, tile, area, valueY);
+        return;
     }
     valueAt(gfx, power(tile.reading), area.x, valueY, area.w, LiveNumber,
             portrait ? UnitPosition::Inline : UnitPosition::Below, portrait ? Body : Small);
