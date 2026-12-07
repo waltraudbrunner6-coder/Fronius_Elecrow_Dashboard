@@ -342,7 +342,7 @@ const char* issueText(DataStatus status) {
 }
 
 int liveHeader(Adafruit_GFX& gfx, const DashboardView& view, Layout layout, bool portrait) {
-    char wifi[24]{}, api[24]{}, meter[24]{}, age[32]{};
+    char wifi[24]{}, api[24]{}, meter[24]{};
     if (view.wifi != DataStatus::Ok) {
         snprintf(wifi, sizeof(wifi), "WLAN %s", issueText(view.wifi));
     } else {
@@ -352,24 +352,29 @@ int liveHeader(Adafruit_GFX& gfx, const DashboardView& view, Layout layout, bool
             snprintf(meter, sizeof(meter), "Meter %s", issue);
         }
     }
-    if (view.flowOld) {
-        char time[8];
-        formatTime(time, view.lastFlowUtcMs);
-        snprintf(age, sizeof(age), "Daten alt (%s)", time);
-    }
     const bool backup = view.flow.backup.valid && view.flow.backup.value > 0 && !view.flowOld;
     const char* clock = view.clock == ClockStatus::Waiting ? "Zeit fehlt"
                         : view.clock == ClockStatus::Holdover ? "Zeit lokal" : "";
-    const char* notices[] = {backup ? "Notstrom aktiv" : "", wifi, api, meter, age,
+    const char* notices[] = {backup ? "Notstrom aktiv" : "", wifi, api, meter, view.flowOld ? "Daten alt" : "",
                              view.storageError ? "NVS-Fehler" : "", clock, cfg::Simulation ? "SIM" : ""};
     const int left = portrait ? layout.margin : gfx.width() / 2 - 63;
     const int right = gfx.width() - layout.margin;
+
+    char time[8], stamp[16];
+    formatTime(time, view.lastFlowUtcMs);
+    snprintf(stamp, sizeof(stamp), "Stand %s", time);
+    const auto stampType = view.flowOld ? SmallBold : Small;
+    const int stampX = right - textBounds(gfx, stamp, stampType).width;
+    const int stampBaseline = portrait ? layout.headerRule - 16 : layout.titleBaseline;
+    textAt(gfx, stamp, stampX, stampBaseline, stampType);
+
     int x = left;
-    int baseline = layout.titleBaseline + (portrait ? 22 : 0);
+    int baseline = stampBaseline;
     for (const auto* notice : notices) {
         if (!*notice) continue;
         const auto width = textBounds(gfx, notice, SmallBold).width;
-        if (x + width > right) {
+        const int rowRight = baseline == stampBaseline ? stampX - 15 : right;
+        if (x + width > rowRight) {
             x = left;
             baseline += 20;
         }
