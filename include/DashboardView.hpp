@@ -27,3 +27,5 @@ struct DashboardView {
 };
 
 void renderDashboard(Adafruit_GFX& canvas, const DashboardView& view);
+// Render the displayed page with changed tile values omitted. Leave the canvas alone if none changed.
+bool renderWhiteTileFrame(Adafruit_GFX& canvas, const DashboardView& shown, const DashboardView& next);

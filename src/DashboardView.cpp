@@ -10,6 +10,8 @@
 #include <Fonts/FreeSansBold24pt7b.h>
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -18,6 +20,8 @@
 namespace {
 constexpr uint16_t Black = 0;
 constexpr uint16_t White = 1;
+constexpr size_t AutonomyTile = 6;
+using HiddenTiles = std::bitset<AutonomyTile + 1>;
 
 struct Layout {
     int margin;
@@ -112,6 +116,12 @@ struct Value {
     char digits[22]{};
     const char* unit{};
 };
+
+bool sameValue(const Value& before, const Value& after) {
+    const bool sameUnit = before.unit == after.unit ||
+                          (before.unit && after.unit && strcmp(before.unit, after.unit) == 0);
+    return sameUnit && strcmp(before.digits, after.digits) == 0;
+}
 
 void decimalComma(char* text) {
     if (auto* dot = strchr(text, '.')) *dot = ',';
@@ -232,6 +242,17 @@ struct LiveTile {
     Reading charge{};
 };
 
+std::array<LiveTile, 4> liveTiles(const DashboardView& view) {
+    return {{{Icon::Sun, "PV-Produktion", view.flow.pv},
+             {Icon::House, "Hausverbrauch", view.flow.house},
+             {Icon::Grid, "Stromnetz", view.flow.grid, view.gridDirection},
+             {Icon::Battery, "Batterie", view.flow.battery, view.batteryDirection, view.flow.batterySoc}}};
+}
+
+int chargePercent(Reading charge) {
+    return charge.valid ? static_cast<int>(std::lround(charge.value)) : -1;
+}
+
 void flowLabel(Adafruit_GFX& gfx, const LiveTile& tile, int x, int baseline) {
     const bool grid = tile.symbol == Icon::Grid;
     if (!tile.reading.valid) {
@@ -252,15 +273,17 @@ void flowLabel(Adafruit_GFX& gfx, const LiveTile& tile, int x, int baseline) {
     textAt(gfx, label, x + 38, baseline, SmallBold);
 }
 
-void liveTile(Adafruit_GFX& gfx, const LiveTile& tile, Area area, bool portrait) {
+void liveTile(Adafruit_GFX& gfx, const LiveTile& tile, Area area, bool portrait, bool hideValue) {
     const int labelY = area.y + 29;
     const int valueY = area.y + (portrait ? 88 : 99);
     icon(gfx, tile.symbol, area.x, labelY - 20);
     const int labelX = area.x + 33;
     const int labelWidth = textAt(gfx, tile.label, labelX, labelY, portrait ? Body : SmallBold);
+    if (hideValue) return;
     if (tile.symbol == Icon::Battery && cfg::BatteryInstalled) {
         char charge[16] = "-- %";
-        if (tile.charge.valid) snprintf(charge, sizeof(charge), "%d %%", static_cast<int>(std::lround(tile.charge.value)));
+        const int percent = chargePercent(tile.charge);
+        if (percent >= 0) snprintf(charge, sizeof(charge), "%d %%", percent);
         textAt(gfx, charge, labelX + labelWidth + 10, labelY, SmallBold);
     }
     valueAt(gfx, power(tile.reading), area.x, valueY, area.w, LiveNumber,
@@ -325,26 +348,23 @@ int liveHeader(Adafruit_GFX& gfx, const DashboardView& view, Layout layout, bool
     return layout.headerRule;
 }
 
-void livePage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layout, bool portrait) {
+void livePage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layout, bool portrait, HiddenTiles hidden) {
     const int headerBottom = liveHeader(gfx, view, layout, portrait);
     const int bodyY = headerBottom + (portrait ? 13 : 25);
     const Area body{layout.margin, bodyY, gfx.width() - 2 * layout.margin, gfx.height() - bodyY - 20};
-    const LiveTile tiles[] = {{Icon::Sun, "PV-Produktion", view.flow.pv},
-                              {Icon::House, "Hausverbrauch", view.flow.house},
-                              {Icon::Grid, "Stromnetz", view.flow.grid, view.gridDirection},
-                              {Icon::Battery, "Batterie", view.flow.battery, view.batteryDirection, view.flow.batterySoc}};
+    const auto tiles = liveTiles(view);
     for (int i = 0; i < 4; ++i) {
         if (portrait) {
             const int rowHeight = body.h / 4;
             const int y = body.y + i * rowHeight;
             if (i) gfx.drawFastHLine(body.x, y - 2, body.w, Black);
-            liveTile(gfx, tiles[i], {body.x, y, body.w, rowHeight}, true);
+            liveTile(gfx, tiles[i], {body.x, y, body.w, rowHeight}, true, hidden[i]);
         } else {
             const int columnWidth = body.w / 4;
             const int x = body.x + i * columnWidth;
             if (i) gfx.drawFastVLine(x, body.y + 10, body.h - 10, Black);
             constexpr int Inset = 10;
-            liveTile(gfx, tiles[i], {x + (i ? Inset : 0), body.y, columnWidth - 2 * Inset, body.h}, false);
+            liveTile(gfx, tiles[i], {x + (i ? Inset : 0), body.y, columnWidth - 2 * Inset, body.h}, false, hidden[i]);
         }
     }
 }
@@ -355,12 +375,26 @@ struct DayMetric {
     Unit unit{Unit::Energy};
 };
 
+std::array<DayMetric, AutonomyTile + 1> dailyTiles(const DashboardView& view) {
+    const bool timeKnown = view.clock != ClockStatus::Waiting;
+    const auto reading = [&](Daily metric) {
+        return timeKnown ? view.today.values[static_cast<size_t>(metric)] : DayValue{};
+    };
+    return {{{cfg::UseInverterTotalForPv ? "WR-Ertrag" : "PV-Ertrag", reading(Daily::Pv)},
+             {"Verbrauch", reading(Daily::House)},
+             {"Einspeisung", reading(Daily::Export)},
+             {"PV-Spitze", timeKnown ? view.today.peak : DayValue{}, Unit::Power},
+             {"PV direkt", reading(Daily::DirectPv)},
+             {"Netzbezug", reading(Daily::Import)},
+             {"Autarkie", timeKnown ? view.today.autonomy : DayValue{}, Unit::Percent}}};
+}
+
 void metricHeading(Adafruit_GFX& gfx, const DayMetric& metric, Area area, int baseline, Type type) {
     textAt(gfx, metric.label, area.x, baseline, type);
     textRight(gfx, qualityMark(metric.reading), area.right(), baseline + 4, QualityMark);
 }
 
-void dailyTile(Adafruit_GFX& gfx, const DayMetric& metric, Area area, bool portrait) {
+void dailyTile(Adafruit_GFX& gfx, const DayMetric& metric, Area area, bool portrait, bool hideValue) {
     const int valueY = area.y + (portrait ? 40 : 64);
     const int valueX = portrait ? area.x + area.w / 2 : area.x;
     if (portrait) {
@@ -369,16 +403,19 @@ void dailyTile(Adafruit_GFX& gfx, const DayMetric& metric, Area area, bool portr
     } else {
         metricHeading(gfx, metric, area, area.y + 21, Body);
     }
-    valueAt(gfx, dayValue(metric.reading, metric.unit), valueX, valueY, area.right() - valueX,
-            DailyNumber, portrait ? UnitPosition::Below : UnitPosition::Inline, Small);
+    if (!hideValue) {
+        valueAt(gfx, dayValue(metric.reading, metric.unit), valueX, valueY, area.right() - valueX,
+                DailyNumber, portrait ? UnitPosition::Below : UnitPosition::Inline, Small);
+    }
 }
 
-void autonomyTile(Adafruit_GFX& gfx, DayValue reading, Area area) {
+void autonomyTile(Adafruit_GFX& gfx, const DayMetric& metric, Area area, bool hideValue) {
     gfx.drawRoundRect(area.x, area.y, area.w, area.h, 4, Black);
     constexpr int Inset = 15;
     const Area inner{area.x + Inset, area.y + Inset, area.w - 2 * Inset, area.h - 2 * Inset};
-    const DayMetric metric{"Autarkie", reading, Unit::Percent};
     metricHeading(gfx, metric, inner, inner.y + 12, Body);
+    if (hideValue) return;
+    const auto& reading = metric.reading;
     valueAt(gfx, dayValue(reading, metric.unit), inner.x, inner.y + inner.h / 2 + 19,
             inner.w, LiveNumber, UnitPosition::Inline, Small);
 
@@ -391,19 +428,10 @@ void autonomyTile(Adafruit_GFX& gfx, DayValue reading, Area area) {
     }
 }
 
-void dailyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layout, bool portrait) {
+void dailyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layout, bool portrait, HiddenTiles hidden) {
     heading(gfx, layout, "Tagesdaten");
     dateInHeader(gfx, view, layout, portrait);
-    const bool timeKnown = view.clock != ClockStatus::Waiting;
-    const auto reading = [&](Daily metric) {
-        return timeKnown ? view.today.values[static_cast<size_t>(metric)] : DayValue{};
-    };
-    const DayMetric metrics[] = {{cfg::UseInverterTotalForPv ? "WR-Ertrag" : "PV-Ertrag", reading(Daily::Pv)},
-                                 {"Verbrauch", reading(Daily::House)},
-                                 {"Einspeisung", reading(Daily::Export)},
-                                 {"PV-Spitze", timeKnown ? view.today.peak : DayValue{}, Unit::Power},
-                                 {"PV direkt", reading(Daily::DirectPv)},
-                                 {"Netzbezug", reading(Daily::Import)}};
+    const auto metrics = dailyTiles(view);
     const int footerY = gfx.height() - (portrait ? 42 : 34);
     const Area body{layout.margin, layout.headerRule + 10, gfx.width() - 2 * layout.margin,
                     footerY - layout.headerRule - 19};
@@ -415,7 +443,8 @@ void dailyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layou
         for (int i = 0; i < 6; ++i) {
             const int y = body.y + i * rowHeight;
             if (i && i % 2 == 0) gfx.drawFastHLine(body.x, y - 3, body.w, Black);
-            dailyTile(gfx, metrics[Order[i]], {body.x, y + 4, body.w, rowHeight}, true);
+            const auto tile = Order[i];
+            dailyTile(gfx, metrics[tile], {body.x, y + 4, body.w, rowHeight}, true, hidden[tile]);
         }
         autonomy = {body.x, body.bottom() - FeatureHeight, body.w, FeatureHeight};
     } else {
@@ -424,13 +453,15 @@ void dailyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& layou
         for (int column = 0; column < 3; ++column) {
             const int x = body.x + column * columnWidth;
             if (column) gfx.drawFastVLine(x - 9, body.y + 5, body.h - 6, Black);
-            dailyTile(gfx, metrics[column], {x, body.y, columnWidth - 20, rowHeight}, false);
-            dailyTile(gfx, metrics[column + 3], {x, body.y + rowHeight + 4, columnWidth - 20, rowHeight}, false);
+            const Area top{x, body.y, columnWidth - 20, rowHeight};
+            const Area bottom{x, body.y + rowHeight + 4, columnWidth - 20, rowHeight};
+            dailyTile(gfx, metrics[column], top, false, hidden[column]);
+            dailyTile(gfx, metrics[column + 3], bottom, false, hidden[column + 3]);
         }
         gfx.drawFastHLine(body.x, body.y + rowHeight - 2, 3 * columnWidth - 16, Black);
         autonomy = {body.x + 3 * columnWidth, body.y + 4, columnWidth, body.h - 4};
     }
-    autonomyTile(gfx, timeKnown ? view.today.autonomy : DayValue{}, autonomy);
+    autonomyTile(gfx, metrics[AutonomyTile], autonomy, hidden[AutonomyTile]);
 
     gfx.drawFastHLine(body.x, footerY, body.w, Black);
     int x = body.x + textAt(gfx, "~", body.x, footerY + 29, QualityMark) + 7;
@@ -528,16 +559,45 @@ void historyPage(Adafruit_GFX& gfx, const DashboardView& view, const Layout& lay
     else textRight(gfx, summary, chart.right(), captionY, SmallBold);
     pvChart(gfx, view.today, chart, portrait);
 }
-}
 
-void renderDashboard(Adafruit_GFX& canvas, const DashboardView& view) {
+void drawDashboard(Adafruit_GFX& canvas, const DashboardView& view, HiddenTiles hidden) {
     const bool portrait = canvas.height() > canvas.width();
     const auto& layout = portrait ? Portrait : Landscape;
     canvas.fillScreen(White);
     canvas.setTextWrap(false);
     switch (view.page) {
-        case Page::Live: livePage(canvas, view, layout, portrait); break;
-        case Page::Daily: dailyPage(canvas, view, layout, portrait); break;
+        case Page::Live: livePage(canvas, view, layout, portrait, hidden); break;
+        case Page::Daily: dailyPage(canvas, view, layout, portrait, hidden); break;
         case Page::History: historyPage(canvas, view, layout, portrait); break;
     }
+}
+}
+
+void renderDashboard(Adafruit_GFX& canvas, const DashboardView& view) {
+    drawDashboard(canvas, view, {});
+}
+
+bool renderWhiteTileFrame(Adafruit_GFX& canvas, const DashboardView& shown, const DashboardView& next) {
+    if (shown.page != next.page) return false;
+
+    HiddenTiles hidden;
+    if (shown.page == Page::Live) {
+        const auto before = liveTiles(shown);
+        const auto after = liveTiles(next);
+        for (size_t i = 0; i < before.size(); ++i) {
+            hidden[i] = !sameValue(power(before[i].reading), power(after[i].reading)) ||
+                        before[i].direction != after[i].direction ||
+                        chargePercent(before[i].charge) != chargePercent(after[i].charge);
+        }
+    } else if (shown.page == Page::Daily) {
+        const auto before = dailyTiles(shown);
+        const auto after = dailyTiles(next);
+        for (size_t i = 0; i < before.size(); ++i) {
+            hidden[i] = !sameValue(dayValue(before[i].reading, before[i].unit), dayValue(after[i].reading, after[i].unit));
+        }
+    }
+    if (hidden.none()) return false;
+
+    drawDashboard(canvas, shown, hidden);
+    return true;
 }

@@ -15,6 +15,17 @@ constexpr uint32_t RetryMs = 10000;
 constexpr uint32_t RefreshSpacingMs = 1500;
 uint8_t previous[Panel::FrameBytes];
 
+bool refreshPartial(Panel& panel, GFXcanvas1& canvas, const DashboardView& next, bool whiteFrame) {
+    const auto* frame = canvas.getBuffer();
+    if (whiteFrame) {
+        logMessage("[EPD] Weißer Zwischenrefresh\n");
+        if (!panel.partial(frame, previous)) return false;
+        memcpy(previous, frame, sizeof(previous));
+        renderDashboard(canvas, next);
+    }
+    return panel.partial(frame, previous);
+}
+
 void runDisplay(void* argument) {
     ESP_ERROR_CHECK(esp_task_wdt_add(nullptr));
     auto queue = static_cast<QueueHandle_t>(argument);
@@ -27,10 +38,10 @@ void runDisplay(void* argument) {
 
     Panel panel;
     DashboardView view;
+    DashboardView shownView;
     bool available = false;
     bool initialized = false;
     bool shown = false;
-    Page previousPage = Page::Live;
     uint64_t checkedAt = 0;
     uint64_t refreshedAt = 0;
     uint64_t lastFull = 0;
@@ -45,7 +56,7 @@ void runDisplay(void* argument) {
         const auto now = monotonicMs();
         if (!available || now < retryAt) continue;
 
-        const bool pageChanged = shown && view.page != previousPage;
+        const bool pageChanged = shown && view.page != shownView.page;
         const bool redrawPage = pageChanged || view.fastRefreshRevision != completedFastRefreshRevision;
         const bool forceFull = view.fullRefreshRevision != completedFullRefreshRevision ||
                                (shown && elapsedMs(now, lastFull) >= cfg::FullRefreshMs);
@@ -63,14 +74,16 @@ void runDisplay(void* argument) {
         checkedAt = now;
         checkedRevision = view.networkRevision;
         renderDashboard(canvas, view);
-        const bool full = !shown || !cfg::PartialRefresh || forceFull || redrawPage;
-        const bool fast = cfg::FastFullRefresh && shown && !forceFull && redrawPage;
-        const auto mode = fast ? Panel::FullMode::Fast : Panel::FullMode::Regular;
         const auto* frame = canvas.getBuffer();
         if (shown && !forceFull && !redrawPage && memcmp(frame, previous, sizeof(previous)) == 0) continue;
 
+        const bool canPartial = shown && cfg::PartialRefresh && !forceFull && !pageChanged;
+        const bool whiteFrame = canPartial && cfg::WhiteTileRefresh && renderWhiteTileFrame(canvas, shownView, view);
+        const bool full = !canPartial || (redrawPage && !whiteFrame);
+        const bool fast = full && cfg::FastFullRefresh && shown && !forceFull && redrawPage;
+        const auto mode = fast ? Panel::FullMode::Fast : Panel::FullMode::Regular;
         if (!initialized) initialized = panel.begin();
-        if (!initialized || !(full ? panel.full(frame, mode) : panel.partial(frame, previous))) {
+        if (!initialized || !(full ? panel.full(frame, mode) : refreshPartial(panel, canvas, view, whiteFrame))) {
             logMessage("[EPD] BUSY-Timeout, erneute Initialisierung in %u ms\n", RetryMs);
             initialized = shown = false;
             retryAt = monotonicMs() + RetryMs;
@@ -79,13 +92,13 @@ void runDisplay(void* argument) {
 
         memcpy(previous, frame, sizeof(previous));
         shown = true;
-        previousPage = view.page;
+        shownView = view;
         refreshedAt = now;
         if (full) {
             if (!fast) lastFull = now;
             completedFullRefreshRevision = view.fullRefreshRevision;
-            completedFastRefreshRevision = view.fastRefreshRevision;
         }
+        completedFastRefreshRevision = view.fastRefreshRevision;
         const char* update = fast ? "Fast Full Refresh" : full ? "Vollrefresh" : "Teilrefresh";
         logMessage("[EPD] %s, %llu ms\n", update,
                    static_cast<unsigned long long>(monotonicMs() - now));

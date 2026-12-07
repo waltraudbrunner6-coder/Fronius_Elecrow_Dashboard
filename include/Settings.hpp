@@ -83,6 +83,7 @@ inline constexpr uint32_t DisplayPollMs = 5000;           // Prüfung lokaler An
 inline constexpr uint32_t FullRefreshMs = 30 * 60 * 1000;
 inline constexpr bool PartialRefresh = true;
 inline constexpr bool BalancedPartialRefresh = true;    // false verwendet die integrierte SSD1683-Wellenform.
+inline constexpr bool WhiteTileRefresh = true;          // Geänderte Kachelwerte vor dem Neuzeichnen weiß löschen.
 inline constexpr bool FastFullRefresh = true;           // Seitenwechsel und Bestätigung von Exit. Bei Kälte ggf. ausschalten.
 inline constexpr uint32_t FullOnlyMinMs = 30000;         // Schont das Panel bei deaktiviertem Teilrefresh.
 inline constexpr bool AutoReturn = true;
