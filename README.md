@@ -154,7 +154,9 @@ Der ESP32 sichert nur geänderte Datensätze, normalerweise alle fünf Minuten u
 
 Regelmäßig geänderte Werte und Grenzwerte stehen in [Settings.hpp](include/Settings.hpp). Persönliche Zugangsdaten und lokale Host-Adressen werden über [LocalSettings.example.hpp](include/LocalSettings.example.hpp) eingerichtet. Wenn IP, Port, Meter-Seriennummer, Zeitzone oder Bilanzmodus geändert werden, wird ein eigener Datensatz begonnen, damit Zählerstände verschiedener Konfigurationen nicht miteinander verrechnet werden.
 
-Die Ränder und Kopfzeilenabstände stehen in `Landscape` und `Portrait`. Für größere oder kleinere Zahlen kannst du `LiveNumber` und `DailyNumber` anpassen. Die Zeilen- und Kachelabstände sind direkt in den jeweiligen Seitenfunktionen definiert. [DashboardView.cpp](src/DashboardView.cpp)
+Die Ränder und Kopfzeilenabstände stehen in `Landscape` und `Portrait`. Die großen Werte verwenden direkt in 70, 58 und 47 Pixeln gerasterte Ziffern. Für andere Schriftgrößen lassen sich `LiveNumber`, `CompactNumber` und `DailyNumber` anpassen. Die Zeilen- und Kachelabstände sind direkt in den jeweiligen Seitenfunktionen definiert. [DashboardView.cpp](src/DashboardView.cpp)
+
+Die Ziffern liegen als monochrome GFX-Schrift in `src/DisplayDigits.hpp`. Zur Neugenerierung mit Pillow dient `python3 scripts/generate-display-digits.py Nunito.ttf > src/DisplayDigits.hpp`. Den verwendeten Quellfont und seine Lizenz finden sich in den [Lizenzhinweisen](THIRD_PARTY_NOTICES.md).
 
 ## Simulation und Debugging
 

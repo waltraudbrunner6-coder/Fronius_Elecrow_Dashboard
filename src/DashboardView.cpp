@@ -1,5 +1,6 @@
 #include "DashboardView.hpp"
 
+#include "DisplayDigits.hpp"
 #include "Settings.hpp"
 
 #include <Fonts/FreeSans9pt7b.h>
@@ -7,7 +8,6 @@
 #include <Fonts/FreeSansBold9pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold18pt7b.h>
-#include <Fonts/FreeSansBold24pt7b.h>
 
 #include <algorithm>
 #include <array>
@@ -42,53 +42,50 @@ struct Area {
     int bottom() const { return y + h; }
 };
 
-struct Type {
-    const GFXfont* font;
-    uint8_t scale{1};
-};
+using Font = const GFXfont*;
 
-constexpr Type Heading{&FreeSansBold18pt7b};
-constexpr Type Body{&FreeSans12pt7b};
-constexpr Type Small{&FreeSans9pt7b};
-constexpr Type SmallBold{&FreeSansBold9pt7b};
-constexpr Type LiveNumber{&FreeSansBold18pt7b, 2};
-constexpr Type DailyNumber{&FreeSansBold24pt7b};
-constexpr Type QualityMark{&FreeSansBold18pt7b};
+constexpr Font Heading = &FreeSansBold18pt7b;
+constexpr Font Body = &FreeSans12pt7b;
+constexpr Font Small = &FreeSans9pt7b;
+constexpr Font SmallBold = &FreeSansBold9pt7b;
+constexpr Font LiveNumber = &DisplayDigits70;
+constexpr Font CompactNumber = &DisplayDigits58;
+constexpr Font DailyNumber = &DisplayDigits47;
+constexpr Font QualityMark = &FreeSansBold18pt7b;
 
 struct TextBounds {
     int x;
     int width;
 };
 
-TextBounds textBounds(Adafruit_GFX& gfx, const char* text, Type type) {
-    gfx.setFont(type.font);
-    gfx.setTextSize(type.scale);
+TextBounds textBounds(Adafruit_GFX& gfx, const char* text, Font font) {
+    gfx.setFont(font);
     int16_t x, y;
     uint16_t w, h;
     gfx.getTextBounds(text, 0, 0, &x, &y, &w, &h);
     return {x, w};
 }
 
-int textAt(Adafruit_GFX& gfx, const char* text, int x, int baseline, Type type, uint16_t color = Black) {
-    const auto bounds = textBounds(gfx, text, type);
+int textAt(Adafruit_GFX& gfx, const char* text, int x, int baseline, Font font, uint16_t color = Black) {
+    const auto bounds = textBounds(gfx, text, font);
     gfx.setCursor(x - bounds.x, baseline);
     gfx.setTextColor(color);
     gfx.print(text);
     return bounds.width;
 }
 
-void textRight(Adafruit_GFX& gfx, const char* text, int right, int baseline, Type type) {
-    textAt(gfx, text, right - textBounds(gfx, text, type).width, baseline, type);
+void textRight(Adafruit_GFX& gfx, const char* text, int right, int baseline, Font font) {
+    textAt(gfx, text, right - textBounds(gfx, text, font).width, baseline, font);
 }
 
-void textCenter(Adafruit_GFX& gfx, const char* text, int center, int baseline, Type type) {
-    textAt(gfx, text, center - textBounds(gfx, text, type).width / 2, baseline, type);
+void textCenter(Adafruit_GFX& gfx, const char* text, int center, int baseline, Font font) {
+    textAt(gfx, text, center - textBounds(gfx, text, font).width / 2, baseline, font);
 }
 
 void heading(Adafruit_GFX& gfx, const Layout& layout, const char* title) {
     const auto width = gfx.width() - 2 * layout.margin;
-    const auto type = textBounds(gfx, title, Heading).width <= width ? Heading : Type{&FreeSansBold12pt7b};
-    textAt(gfx, title, layout.margin, layout.titleBaseline, type);
+    const auto font = textBounds(gfx, title, Heading).width <= width ? Heading : &FreeSansBold12pt7b;
+    textAt(gfx, title, layout.margin, layout.titleBaseline, font);
     gfx.drawFastHLine(layout.margin, layout.headerRule, width, Black);
 }
 
@@ -176,19 +173,21 @@ const char* qualityMark(DayValue reading) {
     return approx ? (partial ? "~*" : "~") : (partial ? "*" : "");
 }
 
-void valueAt(Adafruit_GFX& gfx, const Value& value, int x, int baseline, int width, Type preferred,
-             UnitPosition unitPosition, Type unitType) {
+void valueAt(Adafruit_GFX& gfx, const Value& value, int x, int baseline, int width, Font preferred,
+             UnitPosition unitPosition, Font unitFont) {
     constexpr int UnitGap = 9;
     const bool inlineUnit = value.unit && unitPosition == UnitPosition::Inline;
-    const int reserved = inlineUnit ? textBounds(gfx, value.unit, unitType).width + UnitGap : 0;
-    Type type = preferred;
-    if (textBounds(gfx, value.digits, type).width + reserved > width) type = DailyNumber;
-    if (textBounds(gfx, value.digits, type).width + reserved > width) type = Heading;
-    if (textBounds(gfx, value.digits, type).width + reserved > width) type = Body;
-    const int digitsWidth = textAt(gfx, value.digits, x, baseline, type);
+    const int reserved = inlineUnit ? textBounds(gfx, value.unit, unitFont).width + UnitGap : 0;
+    const auto fits = [&](Font font) { return textBounds(gfx, value.digits, font).width + reserved <= width; };
+    auto font = preferred;
+    if (font == LiveNumber && !fits(font)) font = CompactNumber;
+    if (font == CompactNumber && !fits(font)) font = DailyNumber;
+    if (!fits(font)) font = Heading;
+    if (!fits(font)) font = Body;
+    const int digitsWidth = textAt(gfx, value.digits, x, baseline, font);
     if (value.unit) {
         textAt(gfx, value.unit, inlineUnit ? x + digitsWidth + UnitGap : x,
-               inlineUnit ? baseline : baseline + UnitLineOffset, unitType);
+               inlineUnit ? baseline : baseline + UnitLineOffset, unitFont);
     }
 }
 
@@ -426,8 +425,8 @@ std::array<DayMetric, AutonomyTile + 1> dailyTiles(const DashboardView& view) {
              {"Autarkie", timeKnown ? view.today.autonomy : DayValue{}, Unit::Percent}}};
 }
 
-void metricHeading(Adafruit_GFX& gfx, const DayMetric& metric, Area area, int baseline, Type type) {
-    textAt(gfx, metric.label, area.x, baseline, type);
+void metricHeading(Adafruit_GFX& gfx, const DayMetric& metric, Area area, int baseline, Font font) {
+    textAt(gfx, metric.label, area.x, baseline, font);
     textRight(gfx, qualityMark(metric.reading), area.right(), baseline + 4, QualityMark);
 }
 
@@ -602,6 +601,7 @@ void drawDashboard(Adafruit_GFX& canvas, const DashboardView& view, HiddenTiles 
     const auto& layout = portrait ? Portrait : Landscape;
     canvas.fillScreen(White);
     canvas.setTextWrap(false);
+    canvas.setTextSize(1);
     switch (view.page) {
         case Page::Live: livePage(canvas, view, layout, portrait, hidden); break;
         case Page::Daily: dailyPage(canvas, view, layout, portrait, hidden); break;
